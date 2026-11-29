@@ -249,6 +249,78 @@ def export(output,asof=None,calibrator=None):
     (output/'player_candidates.json').write_text(json.dumps(result,separators=(',',':'),allow_nan=False))
     return result
 
+def _install_shared_minutes_overlay(repo,runtime):
+    overlay=repo/'script/frontend/shared_minutes_rollout/native_overlay'
+    proj=runtime/'monthly_reconstruction/projections'
+    shutil.copy2(overlay/'shared_joint_adapter.py',proj/'shared_joint_adapter.py')
+    target_py=proj/'integrate_monthly.py'
+    src=target_py.read_text()
+    if '_shared_configured_context' in src:return
+    replacements=[
+        (
+            "from adaptive_calibration import AdaptiveCalibration\n",
+            "from adaptive_calibration import AdaptiveCalibration\n"
+            "import os as _os\n"
+            "from shared_joint_adapter import configured_context as _shared_configured_context, integrate as _shared_integrate\n",
+        ),
+        (
+            "            exposure_by_year=dict(exposures)\n"
+            "            for year in range(current_year,current_year+projection_years+1):\n",
+            "            exposure_by_year=dict(exposures)\n"
+            "            shared_context=None\n"
+            "            if active and asset['asset_type']!='unsigned_draft_right' and (not _os.environ.get('NBA_SHARED_NATIVE_ASOF') or _os.environ.get('NBA_SHARED_NATIVE_ASOF')==cutoff_s):\n"
+            "                shared_context=_shared_configured_context(canonical,getattr(src,'shared_native_team',None),team_clock,cutoff_s)\n"
+            "                if shared_context is not None:\n"
+            "                    flags.append('shared_minutes_resolved_native_quote_opt_in')\n"
+            "            for year in range(current_year,current_year+projection_years+1):\n",
+        ),
+        (
+            "                availability=q if year==current_year else 1.\n",
+            "                availability=q if year==current_year else 1.\n"
+            "                if shared_context is not None and st is not None and impact_path is not None and replacement is not None:\n"
+            "                    _lo=max(team_clock,82*(year-2000));_hi=min(82*(year+1-2000),team_clock+328) if exposure>0 else 82*(year+1-2000)\n"
+            "                    if _hi>_lo and _hi<=shared_context['cells'][-1][0]+1:\n"
+            "                        _sp=_shared_integrate(shared_context,impact_path.knots,_lo,_hi,replacement)\n"
+            "                        _smin=_sp['annual_minutes']\n"
+            "                        _eff=replacement+_sp['annual_impact_minutes']/_smin if _smin>0 else impact_path.mean(_lo,_hi)\n"
+            "                        st=AnnualState(st.season,st.age,st.yoe,_eff,_sp['annual_games'],_smin)\n"
+            "                        availability=1.\n",
+        ),
+        (
+            "                endpoint_role_minutes=None\n"
+            "                if active and draft and current_year<=draft[0]+4 and draft[0]+5<=year<=draft[0]+8:\n"
+            "                    endpoint_role=smoothed_roles.get((cutoff_s,n,year))\n"
+            "                    if endpoint_role is None:\n"
+            "                        raise ValueError(f'Missing anchored endpoint role {cutoff_s} {n} {year}')\n"
+            "                    endpoint_role_minutes=num(endpoint_role.get('endpoint_forecast_annual_minutes'))\n"
+            "                    if endpoint_role_minutes is None:\n"
+            "                        raise ValueError(f'Missing endpoint-only overlay {cutoff_s} {n} {year}')\n",
+            "                endpoint_role_minutes=None;endpoint_service=None\n"
+            "                if active and draft and current_year<=draft[0]+4 and draft[0]+5<=year<=draft[0]+8:\n"
+            "                    if shared_context is not None and impact_path is not None and replacement is not None and 82*(year+1-2000)<=shared_context['cells'][-1][0]+1:\n"
+            "                        endpoint_service=_shared_integrate(shared_context,impact_path.knots,82*(year-2000),82*(year+1-2000),replacement)\n"
+            "                        endpoint_role_minutes=endpoint_service['annual_minutes']\n"
+            "                    else:\n"
+            "                        endpoint_role=smoothed_roles.get((cutoff_s,n,year))\n"
+            "                        if endpoint_role is None:\n"
+            "                            raise ValueError(f'Missing anchored endpoint role {cutoff_s} {n} {year}')\n"
+            "                        endpoint_role_minutes=num(endpoint_role.get('endpoint_forecast_annual_minutes'))\n"
+            "                        if endpoint_role_minutes is None:\n"
+            "                            raise ValueError(f'Missing endpoint-only overlay {cutoff_s} {n} {year}')\n",
+        ),
+        (
+            "                        'endpoint_role_annual_minutes':endpoint_role_minutes,\n",
+            "                        'endpoint_role_annual_minutes':endpoint_role_minutes,\n"
+            "                        **({'endpoint_shared_annual_impact_minutes':endpoint_service['annual_impact_minutes'],\n"
+            "                            'endpoint_shared_forecast_version':shared_context['forecast_version']} if endpoint_service is not None else {}),\n",
+        ),
+    ]
+    for old,new in replacements:
+        if old not in src:
+            raise ValueError('Failed to apply shared-minutes overlay to integrate_monthly.py: anchor not found')
+        src=src.replace(old,new,1)
+    target_py.write_text(src)
+
 def run(args):
     repo=args.repo.resolve();runtime=args.runtime_dir.resolve();output=args.output.resolve();output.mkdir(parents=True,exist_ok=True)
     previous_state=args.state_dir.resolve();previous_state.mkdir(parents=True,exist_ok=True)
@@ -260,12 +332,7 @@ def run(args):
     seed=repo/'processed/asset_history/canonical_runtime_seed.zip'
     if not args.prepared_runtime:unpack(seed,runtime)
     if os.environ.get('NBA_SHARED_NATIVE_CONFIG'):
-        overlay=repo/'script/frontend/shared_minutes_rollout/native_overlay'
-        proj=runtime/'monthly_reconstruction/projections'
-        shutil.copy2(overlay/'shared_joint_adapter.py',proj/'shared_joint_adapter.py')
-        target_py=proj/'integrate_monthly.py'
-        if 'shared_joint_adapter' not in target_py.read_text():
-            subprocess.run(['patch','-p1','-i',str(overlay/'integrate_monthly.patch')],cwd=runtime,check=True)
+        _install_shared_minutes_overlay(repo,runtime)
     results_path=repo/'raw/live/results.json'
     from archived_inputs import restore_archived_inputs
     restored=restore_archived_inputs(runtime,repo,args.as_of,latest_inputs)

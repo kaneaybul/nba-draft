@@ -143,6 +143,7 @@ def build_shared_config(repo: Path, work_dir: Path, asof: str | None = None) -> 
     env_path.write_text(
         f'export NBA_SHARED_NATIVE_CONFIG="{config_path.resolve()}"\n'
         f'export NBA_SHARED_NATIVE_CONFIG_SHA256="{config_sha}"\n'
+        f'export NBA_SHARED_NATIVE_ASOF="{asof}"\n'
     )
     return {
         "asof": asof,
