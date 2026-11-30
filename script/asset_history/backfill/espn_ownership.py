@@ -150,9 +150,19 @@ def parse(rows,pool,after,asof,allow_unreviewed_trades=False,pending_trades=None
         for clause in re.split(r'\.\s+|;\s*',text.strip()):
             clause=clause.strip().rstrip('.')
             if not clause:continue
-            match=re.match(r'^(Re-signed|Signed|Waived|Released|Retired|Claimed|Converted|Exercised|Declined|Guaranteed)\b\s*(.*)',clause,re.I)
+            match=re.match(r'^(Re-signed|Signed|Waived|Released|Retired|Claimed|Converted|Exercised|Declined|Guaranteed|Assigned|Recalled|Transferred)\b\s*(.*)',clause,re.I)
             if not match:raise ValueError('Unreviewed ESPN transaction clause: '+clause)
             verb=match[1].lower();body=re.sub(r'^(?:(?:P[GF]|S[GF]|[GFC])(?:[/-](?:P[GF]|S[GF]|[GFC]))?\s+)+','',match[2])
+            if verb in ('assigned','recalled','transferred'):
+                people=[(t,p)for t,p in tokens.items()if t in body]
+                rendered=clause
+                for token,person in tokens.items():rendered=rendered.replace(token,person['player_name'])
+                if people:
+                    admin=event(day,rendered+'.',people[0][1],team,'add')
+                    admin.update(parsed_status='administrative',parsed_actions=[],
+                        players=[{'name':p['player_name'],'nba_id':int(p['nba_id']),'realgm_url':None}for _,p in people])
+                    out.append(admin)
+                continue
             if verb=='guaranteed':
                 guar=re.fullmatch(r"(.+?)'s\s+(?:full\s+|partial\s+)?(?:contract|salary|deal)(?:\s+salary)?",body,re.I)
                 if not guar:raise ValueError('Unreviewed ESPN contract guarantee syntax: '+clause)

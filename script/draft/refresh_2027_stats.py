@@ -125,13 +125,26 @@ def _sdv_float(value):
     return float(value)
 
 
+def _sdv_open(url, timeout):
+    import time
+    last = None
+    for attempt in range(3):
+        try:
+            return urlopen(Request(url, headers={"User-Agent": "NBA-Impact-Data/1.0"}), timeout=timeout)
+        except OSError as err:
+            last = err
+            if attempt < 2:
+                time.sleep(2 * (attempt + 1))
+    raise last
+
+
 def sdv_feeds(rows, today):
     today_iso = f"{today[:4]}-{today[4:6]}-{today[6:8]}"
-    with urlopen(Request(SDV_TEAM_BOX, headers={"User-Agent": "NBA-Impact-Data/1.0"}), timeout=60) as resp:
+    with _sdv_open(SDV_TEAM_BOX, 60) as resp:
         tbox = {(r["game_id"], r["team_id"]): r
                 for r in csv.DictReader(io.TextIOWrapper(resp, encoding="utf-8-sig"))}
     by_id, by_name, team_game_min = defaultdict(list), defaultdict(set), defaultdict(float)
-    with urlopen(Request(SDV_PLAYER_BOX, headers={"User-Agent": "NBA-Impact-Data/1.0"}), timeout=90) as resp:
+    with _sdv_open(SDV_PLAYER_BOX, 90) as resp:
         for r in csv.DictReader(io.TextIOWrapper(resp, encoding="utf-8-sig")):
             if r.get("did_not_play", "").upper() == "TRUE" or r.get("game_date", "") > today_iso:
                 continue
@@ -167,7 +180,7 @@ def sdv_feeds(rows, today):
     pbp = defaultdict(lambda: defaultdict(int))
     foot_re = re.compile(r"\b(\d+)-foot\b", re.I)
     if target_aids:
-        with urlopen(Request(SDV_PBP, headers={"User-Agent": "NBA-Impact-Data/1.0"}), timeout=180) as resp:
+        with _sdv_open(SDV_PBP, 180) as resp:
             for r in csv.DictReader(io.TextIOWrapper(resp, encoding="utf-8-sig")):
                 aid = r.get("athlete_id_1", "")
                 if aid not in target_aids or r.get("game_date", "") > today_iso:
