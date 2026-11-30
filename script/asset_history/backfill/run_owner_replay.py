@@ -32,7 +32,14 @@ def run(args):
     latest=root/'latest.json';prior=None;owners={};initial=getattr(args,'initial_state',None)
     if not latest.exists()and initial and(initial/'ownership_manifest.json').exists():
         seed=json.loads((initial/'ownership_manifest.json').read_text());seedroot=root/'batches'/seed['as_of'];(seedroot/'states').mkdir(parents=True,exist_ok=True)
-        for team in TEAMS:shutil.copy2(initial/f'{team}.json',seedroot/'states'/f'{team}.json')
+        restamp=bool(os.environ.get('NBA_SHARED_NATIVE_CONFIG')) and seed['model_source_hashes']!=hashes
+        for team in TEAMS:
+            if restamp:
+                st=json.loads((initial/f'{team}.json').read_text());st['model_source_hashes']=hashes
+                atomic(seedroot/'states'/f'{team}.json',st)
+            else:
+                shutil.copy2(initial/f'{team}.json',seedroot/'states'/f'{team}.json')
+        if restamp:seed['model_source_hashes']=hashes
         atomic(seedroot/'manifest.json',seed);atomic(latest,{'batch':str(seedroot.relative_to(root))})
     if latest.exists():
         prior=root/json.loads(latest.read_text())['batch'];manifest=json.loads((prior/'manifest.json').read_text())
