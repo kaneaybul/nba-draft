@@ -88,6 +88,14 @@ class EspnOwnership(unittest.TestCase):
   self.assertTrue(result[0]['unreviewed_trade'])
   self.assertEqual(result[0]['parsed_actions'],[{'player_name':'Blake Wesley','nba_id':4,'to_team':'LAC','action':'transfer','two_way':False}])
   self.assertEqual(len(pending),3)
+ def test_gleague_assignments_are_administrative_noops(self):
+  rows=[
+   {'date':'2026-10-29','description':'Assigned C Lawson Lovering to the G-League.','team':{'abbreviation':'LAL'}},
+   {'date':'2026-10-30','description':'Recalled C Lawson Lovering from the G-League.','team':{'abbreviation':'LAL'}},
+  ]
+  result=parse(rows,self.pool(),'2026-10-26','2026-10-30')
+  self.assertEqual(len(result),2)
+  self.assertTrue(all(e['parsed_status']=='administrative' and e['parsed_actions']==[] for e in result))
 
 if __name__=='__main__':unittest.main()
 

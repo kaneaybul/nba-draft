@@ -5,6 +5,7 @@
   "bundles": {
     "rolling-pricing-v16": {
       "asset": "rolling-pricing-v16.tar.gz",
+      "mutable": true,
       "sha256": "643a41fb51a02797daf160962f23510d98be1be2075ca328f248876d46cc41e9",
       "bytes": 212106781,
       "paths": [
@@ -30,6 +31,7 @@
     },
     "asset-history-v16": {
       "asset": "asset-history-v16.tar.gz",
+      "mutable": true,
       "sha256": "48413c3f3417ae627bff670b712b45761aa0baac14c0dc0e79a14dd3d6b1f97c",
       "bytes": 26298366,
       "paths": [

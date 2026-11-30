@@ -32,11 +32,12 @@ def bundle_present_and_valid(repo: pathlib.Path, entry: dict[str, Any]) -> bool:
     verify_files: dict[str, str] = entry.get("verify_files", {})
     if not verify_files:
         return False
+    mutable = bool(entry.get("mutable"))
     for rel, expected_sha in verify_files.items():
         target = repo / rel
         if not target.is_file():
             return False
-        if sha256_file(target) != expected_sha:
+        if not mutable and sha256_file(target) != expected_sha:
             return False
     return True
 
