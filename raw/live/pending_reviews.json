@@ -1,5 +1,10 @@
 {
-  "checked_at": "2026-11-30T21:47:04.577800+00:00",
-  "status": "clean",
-  "pending": []
+  "checked_at": "2026-12-01T15:43:10.651113+00:00",
+  "status": "needs_review",
+  "pending": [
+    {
+      "stage": "asset_history_refresh",
+      "error": "ValueError: Frozen opening quote fails reconstruction for Jalen Johnson: -9979.885789006948"
+    }
+  ]
 }
