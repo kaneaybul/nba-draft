@@ -32,7 +32,7 @@ roles$team_game_clock <- NA_integer_
 for(team in unique(roles$team)) {
   roster <- players[players$team==team,]
   team_calendar <- calendar[calendar$team==team,]
-  dates <- sort(as.Date(team_calendar$date[!team_calendar$completed & as.Date(team_calendar$date)>=asof]))
+  dates <- sort(as.Date(team_calendar$date[!team_calendar$completed]))
   if(any(roster$minutes_remaining_team_games!=length(dates))) stop("Team clock disagrees with schedule: ",team)
   injury <- match(paste(team,injury_name_key(roster$player_name)),keys)
   plans <- lapply(injury,function(k) if(is.na(k)) NULL else injury_projection_plan(outlook$players[[k]],asof,team_calendar))
