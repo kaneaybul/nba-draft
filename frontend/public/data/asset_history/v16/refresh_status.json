@@ -1,1 +1,1 @@
-{"status":"retained_last_good","recorded_at":"2026-12-02T12:07:21.287756+00:00","reason":"Frozen opening quote fails reconstruction for Jalen Johnson: -9979.885789006948"}
+{"status":"success","method":"peak4-payroll-0.8-v16","observation_date":"2026-12-02","recorded_at":"2026-12-02T22:28:00.754337+00:00","teams":30,"observations":30,"version_reconstruction":false,"source_dates":{"ownership":"2026-12-02","contracts":"2026-11-06","epm":"2026-12-01","darko":"2026-12-01","skill":"2026-12-02"},"source_signature":"8a4b40104454e2bbcbc69b9ad4ee5b732373d11a055086fc5bb29b2398f1b94a"}
