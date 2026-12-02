@@ -44,6 +44,14 @@ def price_context(asset,exposures,market,coordinate_shift=0.):
  for year,e in sorted(exposures.items()):
   if year not in rows:raise ValueError('Missing frozen role/pricing tail '+str(year))
   end=start+82*e;means[year]=path.mean(start,end);start=end
+ orig_path=ImpactPath(tuple(tuple(x)for x in ctx['knots']))
+ orig_means={};orig_start=float(ctx['clock'])
+ for av in d.get('annual_values',[]):
+  e0=float(av.get('exposure',0))
+  if e0>0:
+   y0=int(av['season']);orig_end=orig_start+82*e0
+   if orig_end<=orig_path.knots[-1][0]+1e-9:orig_means[y0]=orig_path.mean(orig_start,orig_end)
+   orig_start=orig_end
  for group in groups:
   if float(group['weight'])==0:continue
   indices={int(y):i for i,y in enumerate(group['seasons'])}
@@ -56,7 +64,7 @@ def price_context(asset,exposures,market,coordinate_shift=0.):
     p=float(draws[indices[year]])if year in indices else raw;window=flag(r.get('in_original_draft_window'))
     if not(group['kind']=='prior'and window):
      sensitivity=number(r,'forecast_annual_minutes')*budget*30/number(r,'league_timin')*CAP/cap
-     p+=(means[year]-number(r,'latent_total'))*sensitivity
+     p+=(means[year]-orig_means.get(year,number(r,'latent_total')))*sensitivity
     c=number(r,'app_effective_contract')*CAP/cap
     if flag(r.get('is_unsigned_market_year')):
      if market is None:raise ValueError('Frozen unsigned pricing requires the existing salary model')
