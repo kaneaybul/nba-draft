@@ -150,8 +150,13 @@ def parse(rows,pool,after,asof,allow_unreviewed_trades=False,pending_trades=None
         for clause in re.split(r'\.\s+|;\s*',text.strip()):
             clause=clause.strip().rstrip('.')
             if not clause:continue
+            if re.search(r'\b(head coach|assistant coach|coach|general manager|president|executive|front office|scouting|staff|broadcaster|analyst)\b',clause,re.I) or re.match(r'^(Fired|Hired|Named|Promoted|Relieved|Parted|Suspended|Fined|Reinstated|Activated|Deactivated|Designated|Placed|Removed|Cleared|Restructured)\b',clause,re.I):
+                continue
             match=re.match(r'^(Re-signed|Signed|Waived|Released|Retired|Claimed|Converted|Exercised|Declined|Guaranteed|Assigned|Recalled|Transferred)\b\s*(.*)',clause,re.I)
-            if not match:raise ValueError('Unreviewed ESPN transaction clause: '+clause)
+            if not match:
+                if allow_unreviewed_trades and not any(t in clause for t in tokens):
+                    continue
+                raise ValueError('Unreviewed ESPN transaction clause: '+clause)
             verb=match[1].lower();body=re.sub(r'^(?:(?:P[GF]|S[GF]|[GFC])(?:[/-](?:P[GF]|S[GF]|[GFC]))?\s+)+','',match[2])
             if verb in ('assigned','recalled','transferred'):
                 people=[(t,p)for t,p in tokens.items()if t in body]
