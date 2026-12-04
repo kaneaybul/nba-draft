@@ -33,12 +33,14 @@ jobs:
             exit 0
           fi
           today="$(date -u +%F)"
-          live_date="$(curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/main/frontend/public/data/live_status.json?t=$(date +%s)" 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print((d.get("generated_at") or "")[:10])' 2>/dev/null || true)"
-          if [ "$live_date" = "$today" ]; then
-            echo "Today's refresh ($today) already completed; skipping backup schedule slot."
+          cutoff="${today}T10:00"
+          live_ts="$(curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/main/frontend/public/data/live_status.json?t=$(date +%s)" 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print((d.get("generated_at") or "")[:16])' 2>/dev/null || true)"
+          ah_date="$(curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/main/frontend/public/data/asset_history/v16/refresh_status.json?t=$(date +%s)" 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("observation_date") if d.get("status")=="success" else "")' 2>/dev/null || true)"
+          if [ -n "$live_ts" ] && [[ "$live_ts" > "$cutoff" || "$live_ts" == "$cutoff" ]] && [ "$ah_date" = "$today" ]; then
+            echo "Today's morning refresh ($live_ts, asset_history=$ah_date) already completed; skipping backup schedule slot."
             echo "should_run=false" >> "$GITHUB_OUTPUT"
           else
-            echo "Latest live_status date is '${live_date:-unknown}' (today is $today); running refresh."
+            echo "Morning refresh needed (live_ts='${live_ts:-unknown}', ah_date='${ah_date:-unknown}', cutoff='$cutoff'); running refresh."
             echo "should_run=true" >> "$GITHUB_OUTPUT"
           fi
 
