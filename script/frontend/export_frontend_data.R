@@ -4473,16 +4473,19 @@ append_unscheduled_cup_placeholders <- function(schedules, rating_rows) {
       drop = FALSE
     ]
     appearances <- table(c(regular$home_team, regular$away_team))
-    if (length(appearances) != 30L || any(as.integer(appearances) != 80L)) next
+    if (length(appearances) != 30L || any(as.integer(appearances) < 80L | as.integer(appearances) > 82L)) next
     windows <- cup_windows[cup_windows$season == season, , drop = FALSE]
-    placeholders <- do.call(rbind, lapply(seq_len(nrow(season_ratings)), function(i) {
+    placeholder_parts <- lapply(seq_len(nrow(season_ratings)), function(i) {
       team <- season_ratings$team[i]
+      fixed_count <- as.integer(appearances[[team]])
+      needed <- max(0L, 82L - fixed_count)
+      if (needed <= 0L) return(NULL)
       conference <- season_ratings$conference[i]
       rating <- suppressWarnings(as.numeric(season_ratings$adjusted_total[i]))
       peers <- season_ratings[season_ratings$conference == conference & season_ratings$team != team, , drop = FALSE]
       peer_ratings <- suppressWarnings(as.numeric(peers$adjusted_total))
       probability <- mean(1 / (1 + exp(-(rating - peer_ratings) / (2.2 * 3))), na.rm = TRUE)
-      do.call(rbind, lapply(seq_len(nrow(windows)), function(j) {
+      do.call(rbind, lapply(seq_len(min(needed, nrow(windows))), function(j) {
         data.frame(
           season = season,
           season_type = "Regular Season",
@@ -4508,8 +4511,12 @@ append_unscheduled_cup_placeholders <- function(schedules, rating_rows) {
           stringsAsFactors = FALSE
         )
       }))
-    }))
-    schedules <- rbind(schedules, placeholders[, names(schedules), drop = FALSE])
+    })
+    placeholder_parts <- Filter(Negate(is.null), placeholder_parts)
+    if (length(placeholder_parts)) {
+      placeholders <- do.call(rbind, placeholder_parts)
+      schedules <- rbind(schedules, placeholders[, names(schedules), drop = FALSE])
+    }
   }
   schedules[order(schedules$season, schedules$date, schedules$time, schedules$game_id), , drop = FALSE]
 }

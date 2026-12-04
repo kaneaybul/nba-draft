@@ -158,9 +158,55 @@ apply_live_game_results <- function(schedules, base_dir) {
   games <- feed$games
   key <- function(x) paste(x$date,x$home_team,x$away_team,sep='|')
   idx <- match(key(games),key(schedules))
-  if (anyNA(idx)) stop('Current game results do not match the published schedule')
-  if (any(schedules$season[idx] != feed$season)) stop('Result season mismatch')
-  for (k in c('home_score','away_score','is_completed','result')) schedules[[k]][idx] <- games[[k]]
+  missing_i <- which(is.na(idx))
+  if (length(missing_i)) {
+    # NBA Cup Knockout/Consolation games (up to 2 per team) are scheduled in December
+    # after the preseason schedule snapshot. Add them for teams with <82 fixed games
+    # and skip non-counting 83rd-game Cup Championship exhibitions.
+    season_reg <- schedules$season == feed$season & schedules$season_type == 'Regular Season'
+    counts <- table(c(schedules$home_team[season_reg], schedules$away_team[season_reg]))
+    added_rows <- list()
+    for (i in missing_i) {
+      g <- games[i, , drop = FALSE]
+      hc <- if (g$home_team %in% names(counts)) as.integer(counts[[g$home_team]]) else 0L
+      ac <- if (g$away_team %in% names(counts)) as.integer(counts[[g$away_team]]) else 0L
+      if (hc >= 82L || ac >= 82L) next
+      counts[[g$home_team]] <- hc + 1L
+      counts[[g$away_team]] <- ac + 1L
+      row <- schedules[1L, , drop = FALSE]
+      for (col in names(row)) row[[col]] <- NA
+      row$season <- as.integer(feed$season)
+      row$season_type <- 'Regular Season'
+      row$date <- as.character(g$date)
+      row$time <- 'TBD'
+      row$home_team <- as.character(g$home_team)
+      row$away_team <- as.character(g$away_team)
+      row$home_score <- g$home_score
+      row$away_score <- g$away_score
+      row$is_completed <- isTRUE(g$is_completed)
+      row$result <- if (is.null(g$result) || is.na(g$result)) '' else as.character(g$result)
+      row$arena <- ''
+      row$notes <- 'NBA Cup Scheduled Game'
+      row$game_id <- sprintf('%s-LIVE-%s-%s-%s', feed$season, g$date, g$away_team, g$home_team)
+      if ('is_placeholder' %in% names(row)) row$is_placeholder <- FALSE
+      if ('placeholder_slot' %in% names(row)) row$placeholder_slot <- NA_integer_
+      if ('date_window' %in% names(row)) row$date_window <- ''
+      if ('selected_team' %in% names(row)) row$selected_team <- ''
+      if ('selected_team_location' %in% names(row)) row$selected_team_location <- ''
+      if ('probability_basis' %in% names(row)) row$probability_basis <- ''
+      added_rows[[length(added_rows) + 1L]] <- row
+    }
+    if (length(added_rows)) {
+      schedules <- rbind(schedules, do.call(rbind, added_rows))
+      message('Appended ', length(added_rows), ' newly scheduled live game(s) into season ', feed$season, ' schedule.')
+    }
+    idx <- match(key(games), key(schedules))
+  }
+  matched <- which(!is.na(idx))
+  if (length(matched)) {
+    if (any(schedules$season[idx[matched]] != feed$season)) stop('Result season mismatch')
+    for (k in c('home_score','away_score','is_completed','result')) schedules[[k]][idx[matched]] <- games[[k]][matched]
+  }
   # Actual outcomes are consumed by apply_schedule_projections, never converted
   # into a new noisy player rating or added again as expected wins.
   schedules

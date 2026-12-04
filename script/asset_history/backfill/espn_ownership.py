@@ -252,6 +252,8 @@ def capture_additions(runtime,pool,asof):
     current=next(s['roster']for s in roster if s['cutoff_date']==asof)
     byid={r['nba_id']:r for r in current if r.get('nba_id')is not None and not r.get('draft_rights')}
     additions=[]
+    resilient=os.environ.get('NBA_AUTO_RESILIENT_TRADES')=='1'
+    pending_conflicts=[]
     for player in pool['players']:
         if player.get('pool_status')!='roster'or player.get('review_pending')or player.get('inactive_confirmed'):
             continue
@@ -260,10 +262,23 @@ def capture_additions(runtime,pool,asof):
         pid=player.get('nba_id');team=player['team']
         old=byid.get(pid)
         if old:
-            if old['team']!=team:raise ValueError('Conflicting fresh ESPN and dated team ownership: '+player['player_name'])
+            if old['team']!=team:
+                if not resilient:
+                    raise ValueError('Conflicting fresh ESPN and dated team ownership: '+player['player_name'])
+                text=f"Current ESPN roster capture moves {player['player_name']} from {old['team']} to {team} on {asof}."
+                ev=event(asof,text,player,team,'add',player.get('contract_status')=='Two-Way',capture=True)
+                ev['parsed_status']='trade';ev['unreviewed_trade']=True
+                ev['parsed_actions'][0]['action']='transfer'
+                additions.append(ev)
+                pending_conflicts.append({'date':asof,'team':team,'text':text,
+                    'applied_player_transfers':[{'player':player['player_name'],'nba_id':int(pid),'to_team':team}]})
             continue
         text=f"Current ESPN roster capture confirms {player['player_name']} on {team}; first observed for this inventory on {asof}."
         additions.append(event(asof,text,player,team,'add',player.get('contract_status')=='Two-Way',capture=True))
+    if pending_conflicts:
+        pending_path=root/'pending_trade_reviews.json'
+        existing_pending=json.loads(pending_path.read_text()).get('trades',[]) if pending_path.is_file() else []
+        pending_path.write_text(json.dumps({'date':asof,'trades':existing_pending+pending_conflicts},indent=2))
     if additions:
         path=root/'league_events.json';events=json.loads(path.read_text());events+=additions
         path.write_text(json.dumps(events,indent=2))
@@ -273,7 +288,7 @@ def validate_captures(runtime,contracts,asof):
     path=runtime/'monthly_reconstruction/league_ownership/league_events.json'
     events=json.loads(path.read_text());ignored=[]
     agreements=json.loads((contracts/'contract_agreements.json').read_text())
-    for capture in (e for e in events if e.get('roster_capture')and e['date']==asof):
+    for capture in (e for e in events if e.get('roster_capture')and e['date']==asof and e.get('parsed_status')!='trade'):
         player=capture['players'][0];pid=player['nba_id'];team=capture['parsed_actions'][0]['to_team']
         removals=[e['date']for e in events if not e.get('roster_capture')and any(a.get('action')=='remove'and a.get('nba_id')==pid for a in e.get('parsed_actions',[]))]
         last_remove=max(removals,default='0000-00-00')
