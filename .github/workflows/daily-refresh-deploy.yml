@@ -2,9 +2,12 @@ name: Daily Refresh and Deploy
 
 on:
   schedule:
-    # Off-peak primary (13:23 UTC) + backup (14:07 UTC) so a dropped GitHub cron slot doesn't miss a day.
-    - cron: "23 13 * * *"
-    - cron: "7 14 * * *"
+    # 4 staggered morning slots (10:17–13:37 UTC) to absorb GitHub Actions cron delays;
+    # the fast gate job skips duplicates in ~3s once today's refresh succeeds.
+    - cron: "17 10 * * *"
+    - cron: "23 11 * * *"
+    - cron: "29 12 * * *"
+    - cron: "37 13 * * *"
   workflow_dispatch:
 
 permissions:

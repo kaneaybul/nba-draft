@@ -41,9 +41,14 @@ assert(Array.isArray(projections), "2027 projection shard must be an array");
 
 const knownGames = schedule.filter((game) => !game.is_placeholder);
 const placeholders = schedule.filter((game) => game.is_placeholder);
-assert(schedule.length === 1260, `Expected 1,260 schedule rows; found ${schedule.length}`);
-assert(knownGames.length === 1200, `Expected 1,200 scheduled games; found ${knownGames.length}`);
-assert(placeholders.length === 60, `Expected 60 team-level Cup placeholders; found ${placeholders.length}`);
+assert(
+  knownGames.length >= 1200 && knownGames.length <= 1230,
+  `Expected 1,200–1,230 scheduled games; found ${knownGames.length}`,
+);
+assert(
+  knownGames.length * 2 + placeholders.length === 30 * 82,
+  `Expected 2,460 total team-games (2*fixed + placeholders); found ${knownGames.length * 2 + placeholders.length}`,
+);
 assert(
   knownGames.filter((game) => game.notes === "NBA Cup Group Play").length === 60,
   "Expected 60 NBA Cup Group Play games",
@@ -51,7 +56,7 @@ assert(
 
 const knownIds = knownGames.map((game) => game.game_id);
 assert(knownIds.every(Boolean), "Every scheduled game must have an official game ID");
-assert(new Set(knownIds).size === 1200, "Scheduled game IDs must be unique");
+assert(new Set(knownIds).size === knownGames.length, "Scheduled game IDs must be unique");
 
 for (const game of schedule) {
   assert(game.season === 2027, `Unexpected schedule season: ${game.season}`);
@@ -84,8 +89,8 @@ for (const [team, games] of teamRows) {
   const fixed = games.filter((game) => !game.is_placeholder);
   const tbd = games.filter((game) => game.is_placeholder);
   assert(games.length === 82, `${team} must have 82 modeled games; found ${games.length}`);
-  assert(fixed.length === 80, `${team} must have 80 scheduled games; found ${fixed.length}`);
-  assert(tbd.length === 2, `${team} must have two Cup TBD slots; found ${tbd.length}`);
+  assert(fixed.length >= 80 && fixed.length <= 82, `${team} must have 80–82 scheduled games; found ${fixed.length}`);
+  assert(tbd.length === 82 - fixed.length, `${team} Cup TBD count must equal 82 - fixed; found ${tbd.length}`);
   for (const game of tbd) {
     assert(game.home_team === team && game.away_team === team, `${team} Cup placeholder must be team-local`);
     assert(game.selected_team_location === "TBD", `${team} Cup placeholder location must remain TBD`);
@@ -103,8 +108,8 @@ for (const row of projections) {
   assert(row.year === 2027, `Unexpected projection year: ${row.year}`);
   assert(closeTo(row.projected_wins + row.projected_losses, 82, 0.001), `${row.team} projection must total 82 games`);
   assert(closeTo(row.expected_wins + row.expected_losses, 82, 0.001), `${row.team} expectation must total 82 games`);
-  assert(row.scheduled_games === 80, `${row.team} must report 80 scheduled games`);
-  assert(row.cup_tbd_games === 2, `${row.team} must report two Cup TBD games`);
+  assert(row.scheduled_games >= 80 && row.scheduled_games <= 82, `${row.team} must report 80–82 scheduled games`);
+  assert(row.scheduled_games + row.cup_tbd_games === 82, `${row.team} scheduled + Cup TBD must equal 82`);
   assert(row.schedule_adjusted === true, `${row.team} projection must be schedule-adjusted`);
   const rows = scenarios.get(row.scenario_id) ?? [];
   rows.push(row);
@@ -124,8 +129,8 @@ const scheduleManifest = manifest.static_data.datasets.team_schedules;
 const projectionManifest = manifest.static_data.datasets.team_projections;
 const scheduleShard = scheduleManifest.shards.find((shard) => shard.year === 2027);
 const projectionShard = projectionManifest.shards.find((shard) => shard.year === 2027);
-assert(scheduleManifest.rows === 15419, `Schedule manifest total is ${scheduleManifest.rows}`);
-assert(scheduleShard?.rows === 1260, "Schedule manifest is missing the 2027 shard");
+assert(scheduleManifest.rows === 14159 + schedule.length, `Schedule manifest total is ${scheduleManifest.rows}`);
+assert(scheduleShard?.rows === schedule.length, "Schedule manifest 2027 shard row count mismatch");
 assert(projectionShard?.rows === 90, "Projection manifest is missing the 2027 shard");
 
 const [scheduleDigest, projectionDigest] = await Promise.all([
