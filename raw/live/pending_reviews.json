@@ -1,5 +1,72 @@
 {
-  "checked_at": "2026-12-02T22:28:08.645817+00:00",
-  "status": "clean",
-  "pending": []
+  "checked_at": "2026-12-04T05:49:19.332946+00:00",
+  "status": "needs_review",
+  "pending": [
+    {
+      "stage": "asset_history_refresh",
+      "error": "ValueError: ValueError: Native identity/team clock differs"
+    },
+    {
+      "stage": "pending_trade_review",
+      "date": "2026-12-03",
+      "team": "PHX",
+      "text": "Acquired G Dejounte Murray, a future second-round pick and a second-round pick swap from New Orleans in exchange for G Jalen Green.",
+      "applied_player_transfers": [
+        {
+          "player": "Dejounte Murray",
+          "nba_id": 1627749,
+          "to_team": "PHX"
+        },
+        {
+          "player": "Jalen Green",
+          "nba_id": 1630224,
+          "to_team": "NOP"
+        }
+      ]
+    },
+    {
+      "stage": "pending_trade_review",
+      "date": "2026-12-03",
+      "team": "NOP",
+      "text": "Acquired G Jalen Green from Phoenix Suns for G Dejounte Murray, a future second-round pick and a second-round pick swap.",
+      "applied_player_transfers": [
+        {
+          "player": "Jalen Green",
+          "nba_id": 1630224,
+          "to_team": "NOP"
+        },
+        {
+          "player": "Dejounte Murray",
+          "nba_id": 1627749,
+          "to_team": "PHX"
+        }
+      ]
+    },
+    {
+      "stage": "pending_trade_review",
+      "date": "2026-12-04",
+      "team": "PHX",
+      "text": "Current ESPN roster capture moves Dejounte Murray from NOP to PHX on 2026-12-04.",
+      "applied_player_transfers": [
+        {
+          "player": "Dejounte Murray",
+          "nba_id": 1627749,
+          "to_team": "PHX"
+        }
+      ]
+    },
+    {
+      "stage": "pending_trade_review",
+      "date": "2026-12-04",
+      "team": "NOP",
+      "text": "Current ESPN roster capture moves Jalen Green from PHX to NOP on 2026-12-04.",
+      "applied_player_transfers": [
+        {
+          "player": "Jalen Green",
+          "nba_id": 1630224,
+          "to_team": "NOP"
+        }
+      ]
+    }
+  ]
 }
