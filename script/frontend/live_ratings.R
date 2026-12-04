@@ -163,9 +163,11 @@ apply_live_game_results <- function(schedules, base_dir) {
     # NBA Cup Knockout/Consolation games (up to 2 per team) are scheduled in December
     # after the preseason schedule snapshot. Add them for teams with <82 fixed games
     # and skip non-counting 83rd-game Cup Championship exhibitions.
-    season_reg <- schedules$season == feed$season & schedules$season_type == 'Regular Season'
+    is_ph <- if ('is_placeholder' %in% names(schedules)) schedules$is_placeholder %in% TRUE else rep(FALSE, nrow(schedules))
+    season_reg <- schedules$season == feed$season & schedules$season_type == 'Regular Season' & !is_ph
     counts <- table(c(schedules$home_team[season_reg], schedules$away_team[season_reg]))
     added_rows <- list()
+    drop_ph_idx <- integer()
     for (i in missing_i) {
       g <- games[i, , drop = FALSE]
       hc <- if (g$home_team %in% names(counts)) as.integer(counts[[g$home_team]]) else 0L
@@ -173,6 +175,13 @@ apply_live_game_results <- function(schedules, base_dir) {
       if (hc >= 82L || ac >= 82L) next
       counts[[g$home_team]] <- hc + 1L
       counts[[g$away_team]] <- ac + 1L
+      if (any(is_ph)) {
+        for (tm in c(as.character(g$home_team), as.character(g$away_team))) {
+          cand <- which(is_ph & schedules$season == feed$season & (schedules$home_team == tm | schedules$away_team == tm))
+          cand <- setdiff(cand, drop_ph_idx)
+          if (length(cand)) drop_ph_idx <- c(drop_ph_idx, cand[1L])
+        }
+      }
       row <- schedules[1L, , drop = FALSE]
       for (col in names(row)) row[[col]] <- NA
       row$season <- as.integer(feed$season)
@@ -183,6 +192,8 @@ apply_live_game_results <- function(schedules, base_dir) {
       row$away_team <- as.character(g$away_team)
       row$home_score <- g$home_score
       row$away_score <- g$away_score
+      if ('home_win_probability' %in% names(row)) row$home_win_probability <- 0.5
+      if ('away_win_probability' %in% names(row)) row$away_win_probability <- 0.5
       row$is_completed <- isTRUE(g$is_completed)
       row$result <- if (is.null(g$result) || is.na(g$result)) '' else as.character(g$result)
       row$arena <- ''
@@ -195,6 +206,9 @@ apply_live_game_results <- function(schedules, base_dir) {
       if ('selected_team_location' %in% names(row)) row$selected_team_location <- ''
       if ('probability_basis' %in% names(row)) row$probability_basis <- ''
       added_rows[[length(added_rows) + 1L]] <- row
+    }
+    if (length(drop_ph_idx)) {
+      schedules <- schedules[-drop_ph_idx, , drop = FALSE]
     }
     if (length(added_rows)) {
       schedules <- rbind(schedules, do.call(rbind, added_rows))

@@ -92,6 +92,7 @@ class EspnOwnership(unittest.TestCase):
   rows=[
    {'date':'2026-10-29','description':'Assigned C Lawson Lovering to the G-League.','team':{'abbreviation':'LAL'}},
    {'date':'2026-10-30','description':'Recalled C Lawson Lovering from the G-League.','team':{'abbreviation':'LAL'}},
+   {'date':'2026-10-30','description':'Fired head coach Doug Christie.','team':{'abbreviation':'SAC'}},
   ]
   result=parse(rows,self.pool(),'2026-10-26','2026-10-30')
   self.assertEqual(len(result),2)
