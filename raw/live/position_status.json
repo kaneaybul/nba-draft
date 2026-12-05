@@ -1,5 +1,5 @@
 {
-  "checked_at": "2026-11-20T13:07:24.951719+00:00",
+  "checked_at": "2026-12-05T18:49:08.845651+00:00",
   "seasons": {
     "2027": {
       "year": 2027,
@@ -7,198 +7,195 @@
       "source": "sdv_nba_lineup_inferred",
       "method": "seconds_weighted_legal_lineup_permutation_posterior",
       "teams_checked": 30,
-      "rows": 471,
+      "rows": 490,
       "prior_asof": "2026-11-14T14:17:55.086194+00:00",
       "note": "Inferred positions conditional on dated priors, not independent positional observations; capture time does not prove completed-game coverage",
-      "lineups": 4541,
-      "lineup_seconds": 1205880.000000001,
+      "lineups": 6364,
+      "lineup_seconds": 1892519.9999999995,
       "max_slot_mass_error": 6.661338147750939e-16,
-      "unknown_prior_ids": [],
-      "players": 471,
-      "uncertain_players": 72,
+      "unknown_prior_ids": [
+        "1643113",
+        "1643265"
+      ],
+      "players": 490,
+      "uncertain_players": 68,
       "team_coverage": {
         "ATL": {
-          "lineup_seconds": 40620.0,
-          "team_seconds": 40620.0,
-          "games": 14
+          "lineup_seconds": 63660.0,
+          "team_seconds": 63660.0,
+          "games": 22
         },
         "BOS": {
-          "lineup_seconds": 40620.0,
-          "team_seconds": 40620.0,
-          "games": 14
+          "lineup_seconds": 63660.0,
+          "team_seconds": 63660.0,
+          "games": 22
         },
         "CLE": {
-          "lineup_seconds": 43500.0,
-          "team_seconds": 43500.0,
-          "games": 15
+          "lineup_seconds": 63660.0,
+          "team_seconds": 63660.0,
+          "games": 22
         },
         "NOP": {
-          "lineup_seconds": 44100.0,
-          "team_seconds": 44100.0,
-          "games": 15
+          "lineup_seconds": 67440.0,
+          "team_seconds": 67440.0,
+          "games": 23
         },
         "CHI": {
-          "lineup_seconds": 37740.0,
-          "team_seconds": 37740.0,
-          "games": 13
+          "lineup_seconds": 61080.0,
+          "team_seconds": 61080.0,
+          "games": 21
         },
         "DAL": {
-          "lineup_seconds": 40320.0,
-          "team_seconds": 40320.0,
-          "games": 14
+          "lineup_seconds": 63360.0,
+          "team_seconds": 63360.0,
+          "games": 22
         },
         "DEN": {
-          "lineup_seconds": 34860.0,
-          "team_seconds": 34860.0,
-          "games": 12
+          "lineup_seconds": 58200.00000000001,
+          "team_seconds": 58200.00000000001,
+          "games": 20
         },
         "GSW": {
-          "lineup_seconds": 40620.0,
-          "team_seconds": 40620.0,
-          "games": 14
+          "lineup_seconds": 60780.0,
+          "team_seconds": 60780.0,
+          "games": 21
         },
         "HOU": {
-          "lineup_seconds": 40320.0,
-          "team_seconds": 40320.0,
-          "games": 14
+          "lineup_seconds": 63360.0,
+          "team_seconds": 63360.0,
+          "games": 22
         },
         "LAC": {
-          "lineup_seconds": 37740.0,
-          "team_seconds": 37740.0,
-          "games": 13
+          "lineup_seconds": 60780.0,
+          "team_seconds": 60780.0,
+          "games": 21
         },
         "LAL": {
-          "lineup_seconds": 43500.0,
-          "team_seconds": 43500.0,
-          "games": 15
+          "lineup_seconds": 63660.0,
+          "team_seconds": 63660.0,
+          "games": 22
         },
         "MIA": {
-          "lineup_seconds": 40620.0,
-          "team_seconds": 40620.0,
-          "games": 14
+          "lineup_seconds": 60780.0,
+          "team_seconds": 60780.0,
+          "games": 21
         },
         "MIL": {
-          "lineup_seconds": 37440.0,
-          "team_seconds": 37440.0,
-          "games": 13
+          "lineup_seconds": 66240.0,
+          "team_seconds": 66240.0,
+          "games": 23
         },
         "MIN": {
-          "lineup_seconds": 43500.0,
-          "team_seconds": 43500.0,
-          "games": 15
+          "lineup_seconds": 66540.0,
+          "team_seconds": 66540.0,
+          "games": 23
         },
         "BKN": {
-          "lineup_seconds": 37740.0,
-          "team_seconds": 37740.0,
-          "games": 13
+          "lineup_seconds": 60780.0,
+          "team_seconds": 60780.0,
+          "games": 21
         },
         "NYK": {
-          "lineup_seconds": 37740.0,
-          "team_seconds": 37740.0,
-          "games": 13
+          "lineup_seconds": 63660.0,
+          "team_seconds": 63660.0,
+          "games": 22
         },
         "ORL": {
-          "lineup_seconds": 37740.0,
-          "team_seconds": 37740.0,
-          "games": 13
+          "lineup_seconds": 57900.0,
+          "team_seconds": 57900.0,
+          "games": 20
         },
         "IND": {
-          "lineup_seconds": 40320.0,
-          "team_seconds": 40320.0,
-          "games": 14
+          "lineup_seconds": 63360.0,
+          "team_seconds": 63360.0,
+          "games": 22
         },
         "PHI": {
-          "lineup_seconds": 43200.0,
-          "team_seconds": 43200.0,
-          "games": 15
+          "lineup_seconds": 69120.0,
+          "team_seconds": 69120.0,
+          "games": 24
         },
         "PHX": {
-          "lineup_seconds": 37440.0,
-          "team_seconds": 37440.0,
-          "games": 13
+          "lineup_seconds": 60780.0,
+          "team_seconds": 60780.0,
+          "games": 21
         },
         "POR": {
-          "lineup_seconds": 40320.0,
-          "team_seconds": 40320.0,
-          "games": 14
+          "lineup_seconds": 63360.0,
+          "team_seconds": 63360.0,
+          "games": 22
         },
         "SAC": {
-          "lineup_seconds": 37440.0,
-          "team_seconds": 37440.0,
-          "games": 13
+          "lineup_seconds": 60480.0,
+          "team_seconds": 60480.0,
+          "games": 21
         },
         "SAS": {
-          "lineup_seconds": 43500.0,
-          "team_seconds": 43500.0,
-          "games": 15
+          "lineup_seconds": 69420.0,
+          "team_seconds": 69420.0,
+          "games": 24
         },
         "OKC": {
-          "lineup_seconds": 40320.0,
-          "team_seconds": 40320.0,
-          "games": 14
+          "lineup_seconds": 63360.0,
+          "team_seconds": 63360.0,
+          "games": 22
         },
         "TOR": {
-          "lineup_seconds": 37740.0,
-          "team_seconds": 37740.0,
-          "games": 13
+          "lineup_seconds": 60780.0,
+          "team_seconds": 60780.0,
+          "games": 21
         },
         "UTA": {
-          "lineup_seconds": 43800.0,
-          "team_seconds": 43800.0,
-          "games": 15
+          "lineup_seconds": 66840.0,
+          "team_seconds": 66840.0,
+          "games": 23
         },
         "MEM": {
-          "lineup_seconds": 40620.0,
-          "team_seconds": 40620.0,
-          "games": 14
+          "lineup_seconds": 66540.0,
+          "team_seconds": 66540.0,
+          "games": 23
         },
         "WAS": {
-          "lineup_seconds": 43800.0,
-          "team_seconds": 43800.0,
-          "games": 15
+          "lineup_seconds": 63960.0,
+          "team_seconds": 63960.0,
+          "games": 22
         },
         "DET": {
-          "lineup_seconds": 38040.0,
-          "team_seconds": 38040.0,
-          "games": 13
+          "lineup_seconds": 61080.0,
+          "team_seconds": 61080.0,
+          "games": 21
         },
         "CHA": {
-          "lineup_seconds": 40620.0,
-          "team_seconds": 40620.0,
-          "games": 14
+          "lineup_seconds": 57900.0,
+          "team_seconds": 57900.0,
+          "games": 20
         }
       },
       "source_metadata": {
         "provider": "sportsdataverse",
         "source": "sportsdataverse_lineup",
         "season": 2027,
-        "captured_at": "2026-11-20T13:07:24.217068+00:00",
+        "captured_at": "2026-12-05T18:49:07.546234+00:00",
         "lineups": {
           "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_game_lineups/nba_lineups_2027.csv.gz",
-          "sha256": "1824c1691217edc48de9f68e107ce34ce6e91786512c3de2cd2a7b7587975471",
-          "last_modified": "Wed, 18 Nov 2026 15:16:30 GMT",
-          "bytes": 329222
+          "sha256": "cd2fabc0f5ec320863776643b1856fd6ec2030a08c247d1b71fc263f60a8558c",
+          "last_modified": "Sat, 05 Dec 2026 17:28:07 GMT",
+          "bytes": 515757
         },
         "pbp": {
           "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_pbp/nba_play_by_play_2027.csv.gz",
-          "sha256": "2d23f25ad2d95edd3af9134e9f1e7c10d670fcb2cfb0f1c661648b9b3a6dcb29",
-          "last_modified": "Wed, 18 Nov 2026 15:16:17 GMT",
-          "bytes": 3631255
+          "sha256": "b46247b114508ed8143cedb6fb07c7f8568b0f44b5c15fbe05ccf8be1090149f",
+          "last_modified": "Sat, 05 Dec 2026 17:27:42 GMT",
+          "bytes": 5630210
         },
-        "source_event_rows": 109061,
-        "source_lineup_rows": 109061,
-        "duplicate_lineup_rows_deduplicated": 5561,
-        "games": 208,
-        "source_games": 209,
-        "excluded_games": [
-          {
-            "game_id": "0022600138",
-            "reason": "invalid_five_distinct_positive_duration_lineup",
-            "invalid_seconds": 145.79999999999998,
-            "invalid_positive_rows": 12
-          }
-        ],
-        "invalid_zero_duration_rows_ignored": 8,
+        "source_event_rows": 168250,
+        "source_lineup_rows": 168250,
+        "duplicate_lineup_rows_deduplicated": 8547,
+        "games": 327,
+        "source_games": 327,
+        "excluded_games": [],
+        "reviewed_quarantine_receipt_sha256": null,
+        "invalid_zero_duration_rows_ignored": 0,
         "teams": 30,
         "period_totals_verified": true,
         "join": "exact game_id/action_number; identical lineup duplicates collapsed; PBP remains ordered",
@@ -536,6 +533,294 @@
             "away_score": 112,
             "periods": 4,
             "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600043",
+            "home_team_id": 1610612737,
+            "away_team_id": 1610612766,
+            "home_score": 111,
+            "away_score": 97,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600044",
+            "home_team_id": 1610612751,
+            "away_team_id": 1610612753,
+            "home_score": 111,
+            "away_score": 113,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600045",
+            "home_team_id": 1610612739,
+            "away_team_id": 1610612754,
+            "home_score": 128,
+            "away_score": 119,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600046",
+            "home_team_id": 1610612765,
+            "away_team_id": 1610612761,
+            "home_score": 102,
+            "away_score": 105,
+            "periods": 4,
+            "team_seconds": 2880.0000000000005
+          },
+          {
+            "game_id": "0022600047",
+            "home_team_id": 1610612741,
+            "away_team_id": 1610612764,
+            "home_score": 94,
+            "away_score": 98,
+            "periods": 4,
+            "team_seconds": 2880.0000000000005
+          },
+          {
+            "game_id": "0022600048",
+            "home_team_id": 1610612760,
+            "away_team_id": 1610612740,
+            "home_score": 126,
+            "away_score": 120,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600049",
+            "home_team_id": 1610612762,
+            "away_team_id": 1610612756,
+            "home_score": 101,
+            "away_score": 111,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600050",
+            "home_team_id": 1610612743,
+            "away_team_id": 1610612745,
+            "home_score": 133,
+            "away_score": 124,
+            "periods": 4,
+            "team_seconds": 2879.999999999999
+          },
+          {
+            "game_id": "0022600051",
+            "home_team_id": 1610612747,
+            "away_team_id": 1610612758,
+            "home_score": 106,
+            "away_score": 104,
+            "periods": 4,
+            "team_seconds": 2880.0000000000005
+          },
+          {
+            "game_id": "0022600052",
+            "home_team_id": 1610612753,
+            "away_team_id": 1610612765,
+            "home_score": 86,
+            "away_score": 104,
+            "periods": 4,
+            "team_seconds": 2880.0000000000005
+          },
+          {
+            "game_id": "0022600053",
+            "home_team_id": 1610612764,
+            "away_team_id": 1610612738,
+            "home_score": 116,
+            "away_score": 131,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022600054",
+            "home_team_id": 1610612743,
+            "away_team_id": 1610612742,
+            "home_score": 101,
+            "away_score": 120,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022600055",
+            "home_team_id": 1610612755,
+            "away_team_id": 1610612748,
+            "home_score": 111,
+            "away_score": 104,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600056",
+            "home_team_id": 1610612766,
+            "away_team_id": 1610612741,
+            "home_score": 105,
+            "away_score": 107,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022600057",
+            "home_team_id": 1610612752,
+            "away_team_id": 1610612739,
+            "home_score": 121,
+            "away_score": 102,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022600058",
+            "home_team_id": 1610612760,
+            "away_team_id": 1610612750,
+            "home_score": 106,
+            "away_score": 113,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600059",
+            "home_team_id": 1610612763,
+            "away_team_id": 1610612746,
+            "home_score": 115,
+            "away_score": 97,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022600060",
+            "home_team_id": 1610612749,
+            "away_team_id": 1610612751,
+            "home_score": 97,
+            "away_score": 104,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600061",
+            "home_team_id": 1610612745,
+            "away_team_id": 1610612756,
+            "home_score": 116,
+            "away_score": 104,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600062",
+            "home_team_id": 1610612744,
+            "away_team_id": 1610612758,
+            "home_score": 129,
+            "away_score": 110,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600063",
+            "home_team_id": 1610612757,
+            "away_team_id": 1610612759,
+            "home_score": 116,
+            "away_score": 111,
+            "periods": 4,
+            "team_seconds": 2879.999999999999
+          },
+          {
+            "game_id": "0022600064",
+            "home_team_id": 1610612752,
+            "away_team_id": 1610612748,
+            "home_score": 105,
+            "away_score": 108,
+            "periods": 4,
+            "team_seconds": 2880.0000000000005
+          },
+          {
+            "game_id": "0022600065",
+            "home_team_id": 1610612765,
+            "away_team_id": 1610612749,
+            "home_score": 113,
+            "away_score": 98,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600066",
+            "home_team_id": 1610612754,
+            "away_team_id": 1610612755,
+            "home_score": 87,
+            "away_score": 111,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022600067",
+            "home_team_id": 1610612761,
+            "away_team_id": 1610612751,
+            "home_score": 124,
+            "away_score": 100,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600068",
+            "home_team_id": 1610612738,
+            "away_team_id": 1610612737,
+            "home_score": 86,
+            "away_score": 87,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022600069",
+            "home_team_id": 1610612750,
+            "away_team_id": 1610612763,
+            "home_score": 109,
+            "away_score": 114,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600070",
+            "home_team_id": 1610612756,
+            "away_team_id": 1610612742,
+            "home_score": 109,
+            "away_score": 113,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022600071",
+            "home_team_id": 1610612759,
+            "away_team_id": 1610612747,
+            "home_score": 99,
+            "away_score": 96,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600072",
+            "home_team_id": 1610612762,
+            "away_team_id": 1610612743,
+            "home_score": 107,
+            "away_score": 120,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600073",
+            "home_team_id": 1610612746,
+            "away_team_id": 1610612740,
+            "home_score": 104,
+            "away_score": 105,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022600074",
+            "home_team_id": 1610612757,
+            "away_team_id": 1610612744,
+            "home_score": 116,
+            "away_score": 94,
+            "periods": 4,
+            "team_seconds": 2880.0000000000005
           },
           {
             "game_id": "0022600085",
@@ -1011,6 +1296,15 @@
             "away_team_id": 1610612752,
             "home_score": 127,
             "away_score": 133,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600138",
+            "home_team_id": 1610612749,
+            "away_team_id": 1610612745,
+            "home_score": 100,
+            "away_score": 132,
             "periods": 4,
             "team_seconds": 2880.0
           },
@@ -2041,6 +2335,15 @@
             "team_seconds": 2880.0
           },
           {
+            "game_id": "0022600253",
+            "home_team_id": 1610612761,
+            "away_team_id": 1610612752,
+            "home_score": 102,
+            "away_score": 111,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
             "game_id": "0022600254",
             "home_team_id": 1610612750,
             "away_team_id": 1610612757,
@@ -2075,6 +2378,771 @@
             "away_score": 132,
             "periods": 4,
             "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022600258",
+            "home_team_id": 1610612739,
+            "away_team_id": 1610612763,
+            "home_score": 121,
+            "away_score": 124,
+            "periods": 4,
+            "team_seconds": 2880.0000000000005
+          },
+          {
+            "game_id": "0022600259",
+            "home_team_id": 1610612754,
+            "away_team_id": 1610612745,
+            "home_score": 104,
+            "away_score": 119,
+            "periods": 4,
+            "team_seconds": 2880.000000000001
+          },
+          {
+            "game_id": "0022600260",
+            "home_team_id": 1610612748,
+            "away_team_id": 1610612749,
+            "home_score": 137,
+            "away_score": 130,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022600261",
+            "home_team_id": 1610612753,
+            "away_team_id": 1610612755,
+            "home_score": 116,
+            "away_score": 121,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600262",
+            "home_team_id": 1610612751,
+            "away_team_id": 1610612741,
+            "home_score": 107,
+            "away_score": 137,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600263",
+            "home_team_id": 1610612761,
+            "away_team_id": 1610612764,
+            "home_score": 99,
+            "away_score": 103,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600264",
+            "home_team_id": 1610612740,
+            "away_team_id": 1610612765,
+            "home_score": 109,
+            "away_score": 122,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600265",
+            "home_team_id": 1610612760,
+            "away_team_id": 1610612737,
+            "home_score": 112,
+            "away_score": 117,
+            "periods": 4,
+            "team_seconds": 2880.0000000000005
+          },
+          {
+            "game_id": "0022600266",
+            "home_team_id": 1610612743,
+            "away_team_id": 1610612738,
+            "home_score": 105,
+            "away_score": 101,
+            "periods": 4,
+            "team_seconds": 2880.000000000001
+          },
+          {
+            "game_id": "0022600267",
+            "home_team_id": 1610612742,
+            "away_team_id": 1610612744,
+            "home_score": 116,
+            "away_score": 94,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600268",
+            "home_team_id": 1610612747,
+            "away_team_id": 1610612762,
+            "home_score": 97,
+            "away_score": 109,
+            "periods": 4,
+            "team_seconds": 2880.0000000000005
+          },
+          {
+            "game_id": "0022600269",
+            "home_team_id": 1610612758,
+            "away_team_id": 1610612756,
+            "home_score": 107,
+            "away_score": 128,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022600270",
+            "home_team_id": 1610612763,
+            "away_team_id": 1610612744,
+            "home_score": 126,
+            "away_score": 98,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022600271",
+            "home_team_id": 1610612749,
+            "away_team_id": 1610612757,
+            "home_score": 114,
+            "away_score": 124,
+            "periods": 4,
+            "team_seconds": 2880.0000000000005
+          },
+          {
+            "game_id": "0022600272",
+            "home_team_id": 1610612750,
+            "away_team_id": 1610612752,
+            "home_score": 99,
+            "away_score": 102,
+            "periods": 4,
+            "team_seconds": 2880.0000000000005
+          },
+          {
+            "game_id": "0022600273",
+            "home_team_id": 1610612759,
+            "away_team_id": 1610612746,
+            "home_score": 124,
+            "away_score": 112,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600274",
+            "home_team_id": 1610612755,
+            "away_team_id": 1610612749,
+            "home_score": 132,
+            "away_score": 129,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600275",
+            "home_team_id": 1610612752,
+            "away_team_id": 1610612757,
+            "home_score": 97,
+            "away_score": 96,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022600276",
+            "home_team_id": 1610612742,
+            "away_team_id": 1610612746,
+            "home_score": 110,
+            "away_score": 100,
+            "periods": 4,
+            "team_seconds": 2880.0000000000005
+          },
+          {
+            "game_id": "0022600277",
+            "home_team_id": 1610612750,
+            "away_team_id": 1610612763,
+            "home_score": 104,
+            "away_score": 95,
+            "periods": 4,
+            "team_seconds": 2880.000000000001
+          },
+          {
+            "game_id": "0022600278",
+            "home_team_id": 1610612759,
+            "away_team_id": 1610612740,
+            "home_score": 114,
+            "away_score": 91,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600279",
+            "home_team_id": 1610612758,
+            "away_team_id": 1610612738,
+            "home_score": 97,
+            "away_score": 96,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022600280",
+            "home_team_id": 1610612737,
+            "away_team_id": 1610612765,
+            "home_score": 107,
+            "away_score": 97,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600281",
+            "home_team_id": 1610612748,
+            "away_team_id": 1610612760,
+            "home_score": 123,
+            "away_score": 113,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022600282",
+            "home_team_id": 1610612764,
+            "away_team_id": 1610612753,
+            "home_score": 116,
+            "away_score": 96,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600283",
+            "home_team_id": 1610612741,
+            "away_team_id": 1610612743,
+            "home_score": 145,
+            "away_score": 151,
+            "periods": 5,
+            "team_seconds": 3179.9999999999995
+          },
+          {
+            "game_id": "0022600284",
+            "home_team_id": 1610612762,
+            "away_team_id": 1610612742,
+            "home_score": 114,
+            "away_score": 116,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600285",
+            "home_team_id": 1610612752,
+            "away_team_id": 1610612754,
+            "home_score": 113,
+            "away_score": 106,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600286",
+            "home_team_id": 1610612744,
+            "away_team_id": 1610612738,
+            "home_score": 88,
+            "away_score": 87,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022600287",
+            "home_team_id": 1610612766,
+            "away_team_id": 1610612763,
+            "home_score": 111,
+            "away_score": 117,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600288",
+            "home_team_id": 1610612755,
+            "away_team_id": 1610612757,
+            "home_score": 111,
+            "away_score": 128,
+            "periods": 4,
+            "team_seconds": 2879.999999999999
+          },
+          {
+            "game_id": "0022600289",
+            "home_team_id": 1610612754,
+            "away_team_id": 1610612760,
+            "home_score": 125,
+            "away_score": 120,
+            "periods": 4,
+            "team_seconds": 2880.000000000001
+          },
+          {
+            "game_id": "0022600290",
+            "home_team_id": 1610612761,
+            "away_team_id": 1610612749,
+            "home_score": 111,
+            "away_score": 116,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600291",
+            "home_team_id": 1610612750,
+            "away_team_id": 1610612751,
+            "home_score": 142,
+            "away_score": 116,
+            "periods": 4,
+            "team_seconds": 2880.0000000000005
+          },
+          {
+            "game_id": "0022600292",
+            "home_team_id": 1610612741,
+            "away_team_id": 1610612739,
+            "home_score": 122,
+            "away_score": 108,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600293",
+            "home_team_id": 1610612740,
+            "away_team_id": 1610612756,
+            "home_score": 119,
+            "away_score": 123,
+            "periods": 5,
+            "team_seconds": 3179.9999999999995
+          },
+          {
+            "game_id": "0022600294",
+            "home_team_id": 1610612745,
+            "away_team_id": 1610612746,
+            "home_score": 116,
+            "away_score": 104,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600295",
+            "home_team_id": 1610612747,
+            "away_team_id": 1610612762,
+            "home_score": 109,
+            "away_score": 94,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022600296",
+            "home_team_id": 1610612758,
+            "away_team_id": 1610612759,
+            "home_score": 107,
+            "away_score": 123,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600297",
+            "home_team_id": 1610612764,
+            "away_team_id": 1610612753,
+            "home_score": 91,
+            "away_score": 116,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022600298",
+            "home_team_id": 1610612766,
+            "away_team_id": 1610612751,
+            "home_score": 116,
+            "away_score": 118,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600299",
+            "home_team_id": 1610612741,
+            "away_team_id": 1610612754,
+            "home_score": 108,
+            "away_score": 107,
+            "periods": 4,
+            "team_seconds": 2880.000000000001
+          },
+          {
+            "game_id": "0022600300",
+            "home_team_id": 1610612749,
+            "away_team_id": 1610612760,
+            "home_score": 119,
+            "away_score": 111,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022600301",
+            "home_team_id": 1610612745,
+            "away_team_id": 1610612755,
+            "home_score": 131,
+            "away_score": 93,
+            "periods": 4,
+            "team_seconds": 2880.0000000000005
+          },
+          {
+            "game_id": "0022600302",
+            "home_team_id": 1610612763,
+            "away_team_id": 1610612747,
+            "home_score": 95,
+            "away_score": 103,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600303",
+            "home_team_id": 1610612759,
+            "away_team_id": 1610612738,
+            "home_score": 126,
+            "away_score": 105,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022600304",
+            "home_team_id": 1610612762,
+            "away_team_id": 1610612756,
+            "home_score": 112,
+            "away_score": 105,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022600305",
+            "home_team_id": 1610612739,
+            "away_team_id": 1610612748,
+            "home_score": 119,
+            "away_score": 124,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600306",
+            "home_team_id": 1610612765,
+            "away_team_id": 1610612753,
+            "home_score": 101,
+            "away_score": 108,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600307",
+            "home_team_id": 1610612752,
+            "away_team_id": 1610612737,
+            "home_score": 108,
+            "away_score": 132,
+            "periods": 4,
+            "team_seconds": 2880.0000000000005
+          },
+          {
+            "game_id": "0022600308",
+            "home_team_id": 1610612761,
+            "away_team_id": 1610612743,
+            "home_score": 118,
+            "away_score": 105,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022600309",
+            "home_team_id": 1610612757,
+            "away_team_id": 1610612740,
+            "home_score": 112,
+            "away_score": 109,
+            "periods": 4,
+            "team_seconds": 2880.0000000000005
+          },
+          {
+            "game_id": "0022600310",
+            "home_team_id": 1610612744,
+            "away_team_id": 1610612746,
+            "home_score": 105,
+            "away_score": 103,
+            "periods": 4,
+            "team_seconds": 2880.0000000000005
+          },
+          {
+            "game_id": "0022600311",
+            "home_team_id": 1610612758,
+            "away_team_id": 1610612750,
+            "home_score": 98,
+            "away_score": 116,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022600312",
+            "home_team_id": 1610612766,
+            "away_team_id": 1610612764,
+            "home_score": 115,
+            "away_score": 103,
+            "periods": 4,
+            "team_seconds": 2880.000000000001
+          },
+          {
+            "game_id": "0022600313",
+            "home_team_id": 1610612765,
+            "away_team_id": 1610612743,
+            "home_score": 112,
+            "away_score": 99,
+            "periods": 4,
+            "team_seconds": 2880.0000000000005
+          },
+          {
+            "game_id": "0022600314",
+            "home_team_id": 1610612751,
+            "away_team_id": 1610612760,
+            "home_score": 101,
+            "away_score": 109,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600315",
+            "home_team_id": 1610612745,
+            "away_team_id": 1610612747,
+            "home_score": 110,
+            "away_score": 105,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022600316",
+            "home_team_id": 1610612742,
+            "away_team_id": 1610612738,
+            "home_score": 101,
+            "away_score": 125,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600317",
+            "home_team_id": 1610612749,
+            "away_team_id": 1610612759,
+            "home_score": 132,
+            "away_score": 125,
+            "periods": 4,
+            "team_seconds": 2880.0000000000005
+          },
+          {
+            "game_id": "0022600318",
+            "home_team_id": 1610612758,
+            "away_team_id": 1610612740,
+            "home_score": 105,
+            "away_score": 113,
+            "periods": 4,
+            "team_seconds": 2880.0000000000005
+          },
+          {
+            "game_id": "0022600319",
+            "home_team_id": 1610612739,
+            "away_team_id": 1610612754,
+            "home_score": 107,
+            "away_score": 124,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022600320",
+            "home_team_id": 1610612755,
+            "away_team_id": 1610612763,
+            "home_score": 103,
+            "away_score": 97,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022600321",
+            "home_team_id": 1610612748,
+            "away_team_id": 1610612737,
+            "home_score": 105,
+            "away_score": 100,
+            "periods": 4,
+            "team_seconds": 2879.999999999999
+          },
+          {
+            "game_id": "0022600322",
+            "home_team_id": 1610612741,
+            "away_team_id": 1610612752,
+            "home_score": 123,
+            "away_score": 117,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022600323",
+            "home_team_id": 1610612745,
+            "away_team_id": 1610612761,
+            "home_score": 119,
+            "away_score": 114,
+            "periods": 4,
+            "team_seconds": 2880.000000000001
+          },
+          {
+            "game_id": "0022600324",
+            "home_team_id": 1610612756,
+            "away_team_id": 1610612746,
+            "home_score": 94,
+            "away_score": 104,
+            "periods": 4,
+            "team_seconds": 2880.000000000001
+          },
+          {
+            "game_id": "0022600325",
+            "home_team_id": 1610612757,
+            "away_team_id": 1610612750,
+            "home_score": 104,
+            "away_score": 113,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600326",
+            "home_team_id": 1610612744,
+            "away_team_id": 1610612762,
+            "home_score": 110,
+            "away_score": 114,
+            "periods": 4,
+            "team_seconds": 2880.000000000001
+          },
+          {
+            "game_id": "0022600327",
+            "home_team_id": 1610612765,
+            "away_team_id": 1610612763,
+            "home_score": 97,
+            "away_score": 89,
+            "periods": 4,
+            "team_seconds": 2880.0000000000005
+          },
+          {
+            "game_id": "0022600328",
+            "home_team_id": 1610612755,
+            "away_team_id": 1610612743,
+            "home_score": 119,
+            "away_score": 103,
+            "periods": 4,
+            "team_seconds": 2880.0000000000005
+          },
+          {
+            "game_id": "0022600329",
+            "home_team_id": 1610612738,
+            "away_team_id": 1610612766,
+            "home_score": 105,
+            "away_score": 99,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022600330",
+            "home_team_id": 1610612742,
+            "away_team_id": 1610612753,
+            "home_score": 96,
+            "away_score": 104,
+            "periods": 4,
+            "team_seconds": 2880.0000000000005
+          },
+          {
+            "game_id": "0022600331",
+            "home_team_id": 1610612749,
+            "away_team_id": 1610612752,
+            "home_score": 114,
+            "away_score": 103,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600332",
+            "home_team_id": 1610612740,
+            "away_team_id": 1610612747,
+            "home_score": 123,
+            "away_score": 129,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600333",
+            "home_team_id": 1610612760,
+            "away_team_id": 1610612751,
+            "home_score": 111,
+            "away_score": 119,
+            "periods": 4,
+            "team_seconds": 2880.0000000000005
+          },
+          {
+            "game_id": "0022600334",
+            "home_team_id": 1610612756,
+            "away_team_id": 1610612758,
+            "home_score": 116,
+            "away_score": 101,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022600335",
+            "home_team_id": 1610612746,
+            "away_team_id": 1610612750,
+            "home_score": 122,
+            "away_score": 124,
+            "periods": 4,
+            "team_seconds": 2879.999999999999
+          },
+          {
+            "game_id": "0022600336",
+            "home_team_id": 1610612737,
+            "away_team_id": 1610612754,
+            "home_score": 119,
+            "away_score": 127,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022600337",
+            "home_team_id": 1610612748,
+            "away_team_id": 1610612764,
+            "home_score": 125,
+            "away_score": 121,
+            "periods": 4,
+            "team_seconds": 2879.999999999999
+          },
+          {
+            "game_id": "0022600338",
+            "home_team_id": 1610612741,
+            "away_team_id": 1610612739,
+            "home_score": 104,
+            "away_score": 116,
+            "periods": 4,
+            "team_seconds": 2879.999999999999
+          },
+          {
+            "game_id": "0022600339",
+            "home_team_id": 1610612759,
+            "away_team_id": 1610612761,
+            "home_score": 120,
+            "away_score": 109,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022600340",
+            "home_team_id": 1610612757,
+            "away_team_id": 1610612762,
+            "home_score": 118,
+            "away_score": 109,
+            "periods": 4,
+            "team_seconds": 2880.0000000000005
+          },
+          {
+            "game_id": "0022601202",
+            "home_team_id": 1610612737,
+            "away_team_id": 1610612755,
+            "home_score": 107,
+            "away_score": 98,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022601203",
+            "home_team_id": 1610612742,
+            "away_team_id": 1610612759,
+            "home_score": 122,
+            "away_score": 129,
+            "periods": 4,
+            "team_seconds": 2879.9999999999986
           }
         ],
         "coverage_note": "Provider game IDs and period totals verified; official latest-game coverage must be compared separately; no inferred through date"
