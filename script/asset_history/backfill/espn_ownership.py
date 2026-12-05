@@ -118,7 +118,7 @@ def parse(rows,pool,after,asof,allow_unreviewed_trades=False,pending_trades=None
                 players_list=[{'name':p['player_name'],'nba_id':int(p['nba_id']),'realgm_url':None}for p,_ in transfers]
                 actions=[{'player_name':p['player_name'],'nba_id':int(p['nba_id']),'to_team':dest,'action':'transfer','two_way':False}for p,dest in transfers]
                 ev=event(day,text,transfers[0][0],transfers[0][1],'add')
-                ev['parsed_status']='trade';ev['unreviewed_trade']=True;ev['players']=players_list;ev['parsed_actions']=actions
+                ev['parsed_status']='simple_two_team_trade';ev['unreviewed_trade']=True;ev['players']=players_list;ev['parsed_actions']=actions
                 out.append(ev)
                 continue
             if matched_pkg['id'] in emitted_reviewed:continue
@@ -135,7 +135,7 @@ def parse(rows,pool,after,asof,allow_unreviewed_trades=False,pending_trades=None
             dest_desc=', '.join(f'{n} to {t}' for n,t in matched_pkg['player_destinations'].items())
             rendered=f"Reviewed trade {matched_pkg['id']} ({team_label}): {dest_desc}."
             ev=event(day,rendered,identities[key(next(iter(matched_pkg['player_destinations'])))][0],next(iter(matched_pkg['player_destinations'].values())),'add')
-            ev['parsed_status']='trade';ev['players']=players_list;ev['parsed_actions']=actions
+            ev['parsed_status']='simple_two_team_trade';ev['players']=players_list;ev['parsed_actions']=actions
             out.append(ev)
             continue
         # Protect punctuation inside known player names before sentence splitting.
@@ -272,7 +272,7 @@ def capture_additions(runtime,pool,asof):
                     raise ValueError('Conflicting fresh ESPN and dated team ownership: '+player['player_name'])
                 text=f"Current ESPN roster capture moves {player['player_name']} from {old['team']} to {team} on {asof}."
                 ev=event(asof,text,player,team,'add',player.get('contract_status')=='Two-Way',capture=True)
-                ev['parsed_status']='trade';ev['unreviewed_trade']=True
+                ev['parsed_status']='simple_two_team_trade';ev['unreviewed_trade']=True
                 ev['parsed_actions'][0]['action']='transfer'
                 additions.append(ev)
                 pending_conflicts.append({'date':asof,'team':team,'text':text,
@@ -293,7 +293,7 @@ def validate_captures(runtime,contracts,asof):
     path=runtime/'monthly_reconstruction/league_ownership/league_events.json'
     events=json.loads(path.read_text());ignored=[]
     agreements=json.loads((contracts/'contract_agreements.json').read_text())
-    for capture in (e for e in events if e.get('roster_capture')and e['date']==asof and e.get('parsed_status')!='trade'):
+    for capture in (e for e in events if e.get('roster_capture')and e['date']==asof and 'trade' not in e.get('parsed_status','')):
         player=capture['players'][0];pid=player['nba_id'];team=capture['parsed_actions'][0]['to_team']
         removals=[e['date']for e in events if not e.get('roster_capture')and any(a.get('action')=='remove'and a.get('nba_id')==pid for a in e.get('parsed_actions',[]))]
         last_remove=max(removals,default='0000-00-00')

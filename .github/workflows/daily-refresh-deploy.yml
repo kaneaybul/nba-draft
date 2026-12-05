@@ -2,12 +2,12 @@ name: Daily Refresh and Deploy
 
 on:
   schedule:
-    # 4 staggered morning slots (10:17–13:37 UTC) to absorb GitHub Actions cron delays;
-    # the fast gate job skips duplicates in ~3s once today's refresh succeeds.
-    - cron: "17 10 * * *"
-    - cron: "23 11 * * *"
-    - cron: "29 12 * * *"
-    - cron: "37 13 * * *"
+    # Staggered slots (05:17–12:37 UTC) to hit ~13:00 UTC (5 AM PT) even under GitHub's ~8h cron delay.
+    # If a 05:17/07:23 slot ever fires on time before 10:00 UTC, gate skips it in ~3s.
+    - cron: "17 5 * * *"
+    - cron: "23 7 * * *"
+    - cron: "29 10 * * *"
+    - cron: "37 12 * * *"
   workflow_dispatch:
 
 permissions:
@@ -30,6 +30,12 @@ jobs:
           if [ "${{ github.event_name }}" != "schedule" ]; then
             echo "Manual trigger; running refresh."
             echo "should_run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          hour="$(date -u +%H)"
+          if [ "$((10#$hour))" -lt 10 ]; then
+            echo "Scheduled slot fired before 10:00 UTC (hour=$hour); waiting for post-game morning slot."
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           today="$(date -u +%F)"

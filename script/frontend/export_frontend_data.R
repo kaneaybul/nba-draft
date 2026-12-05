@@ -4486,10 +4486,11 @@ append_unscheduled_cup_placeholders <- function(schedules, rating_rows) {
       peer_ratings <- suppressWarnings(as.numeric(peers$adjusted_total))
       probability <- mean(1 / (1 + exp(-(rating - peer_ratings) / (2.2 * 3))), na.rm = TRUE)
       do.call(rbind, lapply(seq_len(min(needed, nrow(windows))), function(j) {
+        ph_date <- as.character(max(as.Date(windows$date[j]), Sys.Date()))
         data.frame(
           season = season,
           season_type = "Regular Season",
-          date = windows$date[j],
+          date = ph_date,
           time = "TBD",
           home_team = team,
           away_team = team,

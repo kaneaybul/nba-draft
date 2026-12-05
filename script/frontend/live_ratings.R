@@ -165,10 +165,29 @@ apply_live_game_results <- function(schedules, base_dir) {
     # and skip non-counting 83rd-game Cup Championship exhibitions.
     is_ph <- if ('is_placeholder' %in% names(schedules)) schedules$is_placeholder %in% TRUE else rep(FALSE, nrow(schedules))
     season_reg <- schedules$season == feed$season & schedules$season_type == 'Regular Season' & !is_ph
+    # First, reconcile flex-scheduled / 1-5 day shifted games (e.g., Dec 3 -> Dec 2)
+    # against existing uncompleted regular-season matchups before appending new games.
+    still_missing <- integer()
+    for (i in missing_i) {
+      g <- games[i, , drop = FALSE]
+      cand <- which(
+        season_reg &
+        !(schedules$is_completed %in% TRUE) &
+        schedules$home_team == as.character(g$home_team) &
+        schedules$away_team == as.character(g$away_team) &
+        abs(as.numeric(as.Date(schedules$date) - as.Date(g$date))) <= 5
+      )
+      if (length(cand)) {
+        best <- cand[which.min(abs(as.numeric(as.Date(schedules$date[cand]) - as.Date(g$date))))]
+        schedules$date[best] <- as.character(g$date)
+      } else {
+        still_missing <- c(still_missing, i)
+      }
+    }
     counts <- table(c(schedules$home_team[season_reg], schedules$away_team[season_reg]))
     added_rows <- list()
     drop_ph_idx <- integer()
-    for (i in missing_i) {
+    for (i in still_missing) {
       g <- games[i, , drop = FALSE]
       hc <- if (g$home_team %in% names(counts)) as.integer(counts[[g$home_team]]) else 0L
       ac <- if (g$away_team %in% names(counts)) as.integer(counts[[g$away_team]]) else 0L

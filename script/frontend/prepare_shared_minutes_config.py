@@ -116,15 +116,45 @@ def build_shared_config(repo: Path, work_dir: Path, asof: str | None = None) -> 
         env=env,
     )
 
-    eligible = {}
+    results_data = json.loads((repo / "raw/live/results.json").read_text())
+    completed_by_team = {}
+    for g in results_data.get("games", []):
+        if g.get("is_completed") and g.get("date", "") <= asof:
+            for side in ("home_team", "away_team"):
+                tm = g.get(side)
+                if tm:
+                    completed_by_team[tm] = completed_by_team.get(tm, 0) + 1
+
+    # Re-anchor team_game_clock if any team has a postponed/past-dated uncompleted game
+    # so the shared ledger always aligns with league_player_values.py's completed-game clock.
     with resolved_csv.open(newline="") as stream:
-        for r in csv.DictReader(stream):
-            if int(r["game"]) != 1:
-                continue
-            eligible[str(int(float(r["nba_id"])))] = {
-                "team": r["team"],
-                "team_game_clock": int(float(r["team_game_clock"])),
-            }
+        reader = csv.DictReader(stream)
+        fieldnames = reader.fieldnames
+        resolved_rows = list(reader)
+    reanchored = False
+    for r in resolved_rows:
+        tm = r["team"]
+        if tm in completed_by_team:
+            expected_base = 82 * (season - 2000) + completed_by_team[tm]
+            g_num = int(r["game"])
+            desired_clock = expected_base + g_num - 1
+            if int(float(r["team_game_clock"])) != desired_clock:
+                r["team_game_clock"] = str(desired_clock)
+                reanchored = True
+    if reanchored:
+        with resolved_csv.open("w", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=fieldnames)
+            writer.writeheader()
+            writer.writerows(resolved_rows)
+
+    eligible = {}
+    for r in resolved_rows:
+        if int(r["game"]) != 1:
+            continue
+        eligible[str(int(float(r["nba_id"])))] = {
+            "team": r["team"],
+            "team_game_clock": int(float(r["team_game_clock"])),
+        }
 
     config = {
         "asof": asof,
