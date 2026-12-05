@@ -84,7 +84,7 @@ class EspnOwnership(unittest.TestCase):
   pending=[]
   result=parse(rows,self.pool(),'2026-10-26','2026-10-30',allow_unreviewed_trades=True,pending_trades=pending)
   self.assertEqual(len(result),1)
-  self.assertEqual(result[0]['parsed_status'],'trade')
+  self.assertEqual(result[0]['parsed_status'],'simple_two_team_trade')
   self.assertTrue(result[0]['unreviewed_trade'])
   self.assertEqual(result[0]['parsed_actions'],[{'player_name':'Blake Wesley','nba_id':4,'to_team':'LAC','action':'transfer','two_way':False}])
   self.assertEqual(len(pending),3)
