@@ -32,7 +32,12 @@ def setup(ctx,repo):
             ratings,record=current_forecast(repo,last)
             ctx['inputs']['ratings'][last]=ratings;ctx['inputs']['standings'][last]=record
     fresh,catalog,unknown=new_pick_actions(ctx['events'],ctx['catalog'],last,min(display_years(last,ctx['orders']['draft_completion_dates'],announced_draft_months=ctx['orders'].get('announced_draft_months'))))
-    if unknown:raise ValueError('Unreviewed new pick terms prevent attribution')
+    if unknown:
+        import os
+        if os.environ.get('NBA_AUTO_RESILIENT_TRADES')!='1':
+            raise ValueError('Unreviewed new pick terms prevent attribution')
+        unknown_ids={(row.get('event_id'),row.get('known_from'),row.get('source_text'))for row in unknown}
+        catalog=[row for row in catalog if (row.get('event_id'),row.get('known_from'),row.get('source_text'))not in unknown_ids]
     ctx['actions']+=fresh;ctx['catalog']+=catalog
     # Direct trade parties, not an observer affected indirectly by a rule.
     trade_dates=defaultdict(set)
