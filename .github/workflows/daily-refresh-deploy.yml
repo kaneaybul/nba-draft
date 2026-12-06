@@ -96,11 +96,16 @@ jobs:
           source .work-runtime/environment.sh
           npm ci --prefix frontend --no-audit --no-fund
 
-      - name: Hydrate verified pinned v19/v20 asset history into frontend/public
+      - name: Hydrate verified pinned asset history if selected
         run: |
           source .work-runtime/environment.sh
           python3 - <<'PY'
           import hashlib, json, pathlib, sys
+          selector_path = pathlib.Path('frontend/public/data/asset_history_release.json')
+          selected = json.loads(selector_path.read_text()).get('asset_history_version', '') if selector_path.is_file() else ''
+          if selected not in ('v19', 'v20'):
+              print(f'Active Asset History version is {selected or "default"}; skipping pinned v19/v20 hydration.')
+              sys.exit(0)
           sys.path.insert(0, 'script/frontend')
           import rehydrate_protected_static as rps
           policy = json.loads(pathlib.Path('script/frontend/history_release_policy.json').read_text())
@@ -135,16 +140,27 @@ jobs:
       - name: Prune unused legacy asset history from dist before Pages deploy
         run: |
           python3 - <<'PY'
-          import pathlib, shutil
+          import json, pathlib, shutil
           dist = pathlib.Path('frontend/dist')
+          selector_path = dist / 'data' / 'asset_history_release.json'
+          active = json.loads(selector_path.read_text()).get('asset_history_version', 'v16') if selector_path.is_file() else 'v16'
+          keep = {active}
+          if active == 'v20':
+              keep.add('v19')
           ah_root = dist / 'data' / 'asset_history'
           if ah_root.exists():
               for child in list(ah_root.iterdir()):
-                  if child.is_dir() and child.name not in ('v19', 'v20'):
+                  if child.is_dir() and child.name not in keep:
                       shutil.rmtree(child)
           for gz in dist.rglob('*.json.gz'):
               gz.unlink()
-          print('Pruned unused legacy asset history and .json.gz files from frontend/dist')
+          active_dir = ah_root / active
+          teams = list((active_dir / 'teams').glob('*.json'))
+          attrs = list((active_dir / 'attribution').glob('*.json'))
+          assert (active_dir / 'manifest.json').is_file(), f'Missing {active}/manifest.json in dist'
+          assert len(teams) == 30, f'Expected 30 uncompressed team histories in {active}/teams, found {len(teams)}'
+          assert len(attrs) >= 30, f'Expected 30 attribution files in {active}/attribution, found {len(attrs)}'
+          print(f'Verified active {active} asset history in dist ({len(teams)} teams, {len(attrs)} attribution files) and pruned unused legacy versions.')
           PY
 
       - name: Deploy validated build to Cloudflare Pages
