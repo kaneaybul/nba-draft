@@ -115,12 +115,39 @@ export function runAssetValueRegressionTests(): string[] {
   expect(missingPick.length === 1 && missingPick[0].team === "SAC", "a reviewed pick missing from the generic feed is available to trade");
   expect(withAssetPickValues(corrected, { ...published, picks: [reviewed], reviewed_pick_ownership: [reviewed] }).length === 1,
     "repeated hydration cannot duplicate reviewed picks");
+  const multiOriginValuation: AssetValuationData = {
+    ...published,
+    picks: [
+      { team: "ATL", origin: "MIL", year: 2027, round: 1, value: 38.5 },
+      { team: "ATL", origin: "NOP", year: 2027, round: 1, value: 34.3 },
+      { team: "POR", origin: "POR", year: 2028, round: 1, value: 20.8 },
+      { team: "POR", origin: "MIL", year: 2028, round: 1, value: 77.2 },
+      { team: "POR", origin: "ORL", year: 2028, round: 1, value: 67.3 },
+      { team: "WAS", origin: "WAS", year: 2029, round: 1, value: 84.2 },
+      { team: "WAS", origin: "BOS", year: 2029, round: 1, value: 18.6 }
+    ]
+  };
+  const pooled = withAssetPickValues([
+    { asset_id: "atl-2027", asset_type: "team_pick", pick: 15, team: "ATL", origin_team: "MIL", draft_year: 2027, round: 1, value: 1, label: "2027 ATL 1st: Less favorable of MIL and NOP if either or both 5-30 (via NOP)" },
+    { asset_id: "por-swap", asset_type: "pick_swap", pick: 15, team: "POR", origin_team: "POR", draft_year: 2028, round: 1, value: 1, label: "2028 POR 1st: Own or swap for MIL [WAS then has a complex swap right with MIL]" },
+    { asset_id: "por-orl", asset_type: "team_pick", pick: 15, team: "POR", origin_team: "ORL", draft_year: 2028, round: 1, value: 1, label: "2028 POR 1st: ORL (via MEM)" },
+    { asset_id: "was-own", asset_type: "team_pick", pick: 15, team: "WAS", origin_team: "WAS", draft_year: 2029, round: 1, value: 1, label: "2029 WAS 1st: Own" }
+  ] as PickAsset[], multiOriginValuation);
+  expect(Math.abs(pooled[0].value - 72.8) < 1e-6 && pooled[0].value_priced, "pooled multi-origin pick sums every origin slice in its pool");
+  expect(Math.abs(pooled[1].value - 98.0) < 1e-6 && Math.abs(pooled[2].value - 67.3) < 1e-6, "swap pick aggregates only its own swap pool without colliding with a separate pick in the same draft");
+  expect(Math.abs(pooled[3].value - 84.2) < 1e-6, "non-pool Own pick does not absorb unrelated origin slices in the same draft");
+  const overlappingPool = withAssetPickValues([
+    { asset_id: "ov1", asset_type: "team_pick", pick: 15, team: "ATL", origin_team: "MIL", draft_year: 2027, round: 1, value: 1, label: "2027 ATL 1st: Less favorable of MIL and NOP" },
+    { asset_id: "ov2", asset_type: "team_pick", pick: 15, team: "ATL", origin_team: "NOP", draft_year: 2027, round: 1, value: 1, label: "2027 ATL 1st: NOP" }
+  ] as PickAsset[], multiOriginValuation);
+  expect(overlappingPool.every((pick) => pick.value_priced === false), "overlapping pool claims stay unpriced instead of double-counting an origin");
   return [
     "annual value rewards cheap production and preserves signed liabilities",
     "best-two production includes every four-year contract adjustment",
     "Player Impact production columns remain separate from asset and trade values",
     "rolling horizons handle partial seasons and unavailable years",
-    "unsigned continuation and constant-cap reporting match the asset method"
+    "unsigned continuation and constant-cap reporting match the asset method",
+    "multi-origin pool and swap picks sum all referenced origin slices without double-counting"
   ];
 }
 

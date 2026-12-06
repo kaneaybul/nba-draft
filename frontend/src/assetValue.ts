@@ -164,6 +164,41 @@ export function withAssetValueContext(players: PlayerImpact[], capTracker?: CapT
   }));
 }
 
+const PICK_TEAM_ALIASES: Record<string, string> = {
+  UTH: "UTA", UTAH: "UTA", BRK: "BKN", PHL: "PHI", PHO: "PHX",
+  GOS: "GSW", SAN: "SAS", NOH: "NOP", NOK: "NOP", CHH: "CHA", NJN: "BKN", SEA: "OKC"
+};
+
+function normalizePickTeamCode(code: string | null | undefined): string {
+  const clean = String(code ?? "").trim().toUpperCase();
+  return PICK_TEAM_ALIASES[clean] ?? clean;
+}
+
+function pickReferencedOrigins(pick: PickAsset, validTeams: Set<string>): string[] {
+  const team = normalizePickTeamCode(pick.team);
+  const origin = normalizePickTeamCode(pick.origin_team);
+  const counter = normalizePickTeamCode(pick.counterparty_team);
+  const label = String(pick.label ?? "");
+  const body = label.includes(":") ? label.slice(label.indexOf(":") + 1).trim() : label;
+  const clean = body
+    .replace(/\(\s*via\b[^)]*\)/gi, "")
+    .replace(/\[[^\]]*\]/g, "");
+  const isPoolOrSwap = pick.asset_type === "pick_swap"
+    || /\bfavorable\b|\bswap\b|\bOwn\s+or\b|\bor\s+[A-Z]{3}\b/i.test(clean);
+  const origins = new Set<string>();
+  if (origin) origins.add(origin);
+  if (counter && isPoolOrSwap) origins.add(counter);
+  if (isPoolOrSwap) {
+    const poolPart = clean.split(/\bto\s+[A-Z]{3}\b|\bif\b/i)[0] ?? "";
+    if (/\bOwn\b/.test(poolPart) && team) origins.add(team);
+    for (const token of poolPart.match(/\b[A-Z]{3}\b/g) ?? []) {
+      const normalized = normalizePickTeamCode(token);
+      if (validTeams.has(normalized)) origins.add(normalized);
+    }
+  }
+  return Array.from(origins);
+}
+
 export function withAssetPickValues(picks: PickAsset[], valuations?: AssetValuationData): PickAsset[] {
   if (!valuations) return picks;
   // The generic future-picks feed can lag an officially reviewed transaction.
@@ -179,16 +214,26 @@ export function withAssetPickValues(picks: PickAsset[], valuations?: AssetValuat
   }
   const key = (team: string, origin: string, year: number, round: number) => `${team}:${origin}:${year}:${round}`;
   const rights = new Map<string, number>();
+  const validTeams = new Set<string>();
   for (const pick of valuations.picks) {
-    const id = key(pick.team, pick.origin, pick.year, pick.round);
+    const team = normalizePickTeamCode(pick.team);
+    const origin = normalizePickTeamCode(pick.origin);
+    validTeams.add(team);
+    validTeams.add(origin);
+    const id = key(team, origin, pick.year, pick.round);
     rights.set(id, (rights.get(id) ?? 0) + pick.value);
   }
-  const groups = new Map<string, PickAsset[]>();
-  for (const pick of picks) {
-    if (!pick.team || !pick.origin_team || !pick.draft_year) continue;
-    const id = key(pick.team, pick.origin_team, pick.draft_year, pick.round);
-    groups.set(id, [...(groups.get(id) ?? []), pick]);
-  }
+  const claimCounts = new Map<string, number>();
+  const referencedByPick = picks.map((pick) => {
+    if (pick.asset_type === "slot_value" || !pick.team || !pick.origin_team || !pick.draft_year) return [];
+    const team = normalizePickTeamCode(pick.team);
+    const origins = pickReferencedOrigins(pick, validTeams);
+    for (const origin of origins) {
+      const id = key(team, origin, pick.draft_year, pick.round);
+      claimCounts.set(id, (claimCounts.get(id) ?? 0) + 1);
+    }
+    return origins;
+  });
   const slots = Object.entries(valuations.slots).map(([pick, value]) => ({ pick: Number(pick), value })).sort((a, b) => a.pick - b.pick);
   const curveAt = (selection: number) => {
     const lower = [...slots].reverse().find((slot) => slot.pick <= selection) ?? slots[0];
@@ -197,17 +242,25 @@ export function withAssetPickValues(picks: PickAsset[], valuations?: AssetValuat
     const weight = upper.pick === lower.pick ? 0 : (selection - lower.pick) / (upper.pick - lower.pick);
     return lower.value * (1 - weight) + upper.value * weight;
   };
-  return picks.map((pick) => {
+  return picks.map((pick, index) => {
     const slot = valuations.slots[String(pick.pick)];
     if (pick.asset_type === "slot_value" && Number.isFinite(slot)) {
       return { ...pick, value: slot, source: "asset_history_peak4_payroll_0.8" };
     }
-    const id = key(pick.team ?? "", pick.origin_team ?? "", pick.draft_year ?? 0, pick.round);
-    const matched = rights.get(id);
+    const team = normalizePickTeamCode(pick.team);
+    const origins = referencedByPick[index] ?? [];
     // Preserve the existing legal-right identity and protection metadata. Only a
-    // unique right can receive an exact portfolio quote; do not duplicate a
-    // physical pick's EV across distinct swap/rollover claims.
-    const exact = groups.get(id)?.length === 1 ? matched : undefined;
+    // unique right can receive an exact portfolio quote; sum every origin slice
+    // referenced by a swap/pool claim, and never duplicate any origin's EV across
+    // overlapping claims.
+    const uniqueClaim = origins.length > 0
+      && origins.every((origin) => claimCounts.get(key(team, origin, pick.draft_year ?? 0, pick.round)) === 1);
+    const matchedOrigins = uniqueClaim
+      ? origins.filter((origin) => rights.has(key(team, origin, pick.draft_year ?? 0, pick.round)))
+      : [];
+    const exact = uniqueClaim && matchedOrigins.length > 0
+      ? matchedOrigins.reduce((sum, origin) => sum + (rights.get(key(team, origin, pick.draft_year ?? 0, pick.round)) ?? 0), 0)
+      : undefined;
     if (exact === undefined && pick.team && pick.origin_team && pick.draft_year) {
       return { ...pick, value_priced: false, source: "asset_history_unresolved_legal_claim",
         description: "This legal claim could not be matched uniquely to the published portfolio; its trade value is unavailable." };
