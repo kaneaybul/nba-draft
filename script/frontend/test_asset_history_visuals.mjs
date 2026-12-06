@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
-const frontend = process.env.ASSET_HISTORY_FRONTEND || resolve('frontend');
+const frontend = process.env.ASSET_HISTORY_FRONTEND || resolve(import.meta.dirname, '../../frontend');
 const publicRoot = process.env.ASSET_HISTORY_PUBLIC || resolve(frontend,'public');
 const require = createRequire(resolve(frontend, 'package.json'));
 const ts = require('typescript');
