@@ -1,7 +1,7 @@
 """Publish one dated agreement ledger for player salaries and team cap views."""
 from __future__ import annotations
 import argparse,csv,gzip,json,sys
-from datetime import datetime,timezone
+from datetime import date,datetime,timedelta,timezone
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -13,16 +13,48 @@ def read_json(path):
     if not path.exists() and path.with_suffix(path.suffix+'.gz').exists():path=path.with_suffix(path.suffix+'.gz')
     return json.loads(gzip.decompress(path.read_bytes()) if path.suffix=='.gz' else path.read_text())
 
-def build(repo,agreements=None,capture=None,confirmed_transactions=None):
+def _earliest_contiguous_signing(events,pid,team,two_way,observed,event_id,window_days=14):
+    """Walk back across duplicate same-team ESPN re-posts without crossing a removal or team/type change."""
+    if not events or not observed:
+        return observed,event_id
+    try:
+        obs_day=date.fromisoformat(observed)
+    except ValueError:
+        return observed,event_id
+    floor=max('2026-11-16',(obs_day-timedelta(days=window_days)).isoformat())
+    relevant=[]
+    for e in events:
+        if not e.get('source') or e.get('roster_capture'):
+            continue
+        edate=e.get('date','')
+        if not edate or edate>observed:
+            continue
+        actions=[a for a in e.get('parsed_actions',[]) if a.get('nba_id') is not None and int(a['nba_id'])==int(pid)]
+        if actions:
+            relevant.append((edate,e.get('event_id',''),actions))
+    relevant.sort(key=lambda item:(item[0],item[1]),reverse=True)
+    eff_date,eff_id=observed,event_id
+    for edate,eid,actions in relevant:
+        if edate<floor:
+            break
+        if edate==observed and eid==event_id:
+            continue
+        if any(a.get('action')!='add' or a.get('to_team')!=team or bool(a.get('two_way',False))!=bool(two_way) for a in actions):
+            break
+        eff_date,eff_id=edate,eid
+    return eff_date,eff_id
+
+def build(repo,agreements=None,capture=None,confirmed_transactions=None,events=None):
     if agreements is None:
         agreements=read_json(repo/'processed/asset_history/contracts/contract_agreements.json')
         recent=repo/'processed/contracts/reconciled_recent_agreements.json'
         if recent.exists():
             agreements=agreements+read_json(recent)
-    if confirmed_transactions is None:
+    if events is None:
         events_path=repo/'processed/asset_history/player_state/ownership_events.json'
-        if events_path.exists():
-            confirmed_transactions={e['event_id'] for e in read_json(events_path) if e.get('source') and not e.get('roster_capture')}
+        events=read_json(events_path) if events_path.exists() else []
+    if confirmed_transactions is None:
+        confirmed_transactions={e['event_id'] for e in events if e.get('source') and not e.get('roster_capture')}
     adjustments=repo/'processed/asset_history/contracts/contract_adjustments.json'
     if adjustments.exists():
         agreements=agreements+[{**r,'adjustment_only':True,'salaries':[]}for r in read_json(adjustments)]
@@ -48,8 +80,12 @@ def build(repo,agreements=None,capture=None,confirmed_transactions=None):
         # An older or different-team contract is not evidence of this new
         # agreement. Keep legacy and traded schedules on their usual path.
         eligible=agreements
+        effective_observed=observed
+        effective_event_id=owned.get('event_id')
         if confirmed_new_signing:
-            eligible=[a for a in agreements if a['known_from']>=observed
+            effective_observed,effective_event_id=_earliest_contiguous_signing(
+                events,pid,owned['team'],owned.get('two_way',False),observed,owned.get('event_id'))
+            eligible=[a for a in agreements if a['known_from']>=effective_observed
                 and (a.get('adjustment_only') or a.get('signing_team')==owned['team'])]
         cells,complete,agreement=agreements_at(eligible,owned['player_name'],pid,day,key,cap_for_year)
         current=next((c for c in cells if c['year']==year and c.get('amount')is not None),None)
@@ -59,8 +95,8 @@ def build(repo,agreements=None,capture=None,confirmed_transactions=None):
         if not complete or not current or not current['amount']>0:
             if confirmed_new_signing:
                 pending.append(dict(nba_id=int(pid),player_name=owned['player_name'],team=owned['team'],
-                    known_from=observed,source=owned['source'],two_way=owned.get('two_way',False),
-                    event_id=owned['event_id']))
+                    known_from=effective_observed,source=owned['source'],two_way=owned.get('two_way',False),
+                    event_id=effective_event_id))
                 continue
             raise ValueError('Incomplete dated contract: '+owned['player_name'])
         title=agreement.get('contract_type','');two_way='TWO-WAY'in title.upper()

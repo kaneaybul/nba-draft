@@ -70,19 +70,25 @@ recent=read_json(cache) if cache.exists() else []
 if not isinstance(recent,list):
     raise ValueError('Malformed reviewed recent contract cache')
 def current_book(terms):
-    return build(repo,agreements=saved+terms,capture=capture,confirmed_transactions=confirmed)
+    return build(repo,agreements=saved+terms,capture=capture,confirmed_transactions=confirmed,events=events)
 book=current_book(recent)
 if book['contract_pending']:
-    from recheck_pending_contracts import recheck
-    # Verified NBA profile bridge for a player whose old provider profile may
-    # not be in this checkout. Keep identity evidence private to the lookup.
+    from recheck_pending_contracts import fetch_official_nba_profile,recheck
+    # Verified NBA profile bridge for players whose prior SalarySwish profile is
+    # not in this checkout. Auto-lookup official nba.com/player/<id> birthdate
+    # when not hardcoded, keeping identity evidence private to the lookup.
     verified_profiles={1643572:('2003-03-30','https://www.nba.com/player/1643572/rafael-castro')}
+    known_ids={int(a['nba_id']) for a in saved+recent if a.get('nba_id') is not None and a.get('source')}
     lookup=[]
     for row in book['contract_pending']:
-        profile=verified_profiles.get(row['nba_id'])
+        pid=int(row['nba_id'])
+        profile=verified_profiles.get(pid)
+        if profile is None and pid not in known_ids:
+            profile=fetch_official_nba_profile(pid,row['player_name'])
         lookup.append({**row,'verified_official_birthdate':profile[0],
             'official_identity_source':profile[1]} if profile else row)
     checked=recheck(lookup,saved+recent,asof,repo=repo)
+    print('Pending contract recheck:',json.dumps(checked['checks']))
     additions=checked['reviewed_additions']
     if additions:
         recent=recent+additions
