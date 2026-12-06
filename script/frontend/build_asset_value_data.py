@@ -46,9 +46,14 @@ def write(path,data):
 
 def preserved_history_route(public):
     """Keep the separately published history selected while current quotes refresh."""
-    index=public/'asset_valuation.json'
-    if not index.exists():return None
-    version=json.loads(index.read_text()).get('asset_history_version')
+    version=None
+    selector=public/'asset_history_release.json'
+    if selector.exists():
+        version=json.loads(selector.read_text()).get('asset_history_version')
+    if version is None:
+        index=public/'asset_valuation.json'
+        if not index.exists():return None
+        version=json.loads(index.read_text()).get('asset_history_version')
     if version is None:return None
     if not isinstance(version,str) or not re.fullmatch(r'v[1-9][0-9]*',version):
         raise ValueError('Invalid independently published Asset History route')

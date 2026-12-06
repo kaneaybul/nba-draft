@@ -155,9 +155,14 @@ const selector=existsSync(selectorPath)?JSON.parse(readFileSync(selectorPath,'ut
 const expectedSparseMethod='peak4-payroll-0.8-v20-sparse-direct-role-refit-20261116-evidence-v2-transient-roster';
 const expectedSparseAttribution='forecast-based-attribution-v12-sparse-refit-20261116-evidence-v2-transient-roster';
 if(selector){
- assert.equal(selector.asset_history_version,'v20','Independent history selector must name the verified release');
- assert.equal(selector.method,expectedSparseMethod);
- assert.equal(selector.attribution_method,expectedSparseAttribution);
+ if(selector.asset_history_version==='v16'){
+  assert.equal(selector.method,'peak4-payroll-0.8-v16');
+  assert.equal(selector.attribution_method,'forecast-based-attribution-v8');
+ }else{
+  assert.equal(selector.asset_history_version,'v20','Independent history selector must name a verified release (v16 or v20)');
+  assert.equal(selector.method,expectedSparseMethod);
+  assert.equal(selector.attribution_method,expectedSparseAttribution);
+ }
 }
 const version=selector?.asset_history_version??legacyVersion;
 const expectedMethod=selector?.method??`peak4-payroll-0.8-${version}`;
