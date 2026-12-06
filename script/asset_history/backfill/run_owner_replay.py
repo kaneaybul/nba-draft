@@ -24,7 +24,17 @@ def run(args):
         compressed=agreements.with_suffix('.json.gz')
         if not compressed.exists():raise ValueError('Authoritative contract agreements missing')
         agreements.write_bytes(gzip.decompress(compressed.read_bytes()))
-    if not json.loads(agreements.read_text()):raise ValueError('Empty authoritative contract agreements')
+    base_agreements=json.loads(agreements.read_text())
+    if not base_agreements:raise ValueError('Empty authoritative contract agreements')
+    agreements_input=agreements
+    recent=repo/'processed/contracts/reconciled_recent_agreements.json'
+    if recent.exists():
+        recent_rows=json.loads(recent.read_text())
+        if isinstance(recent_rows,list) and recent_rows:
+            seen={(a.get('nba_id'),a.get('known_from')) for a in base_agreements}
+            merged=base_agreements+[a for a in recent_rows if (a.get('nba_id'),a.get('known_from')) not in seen]
+            agreements_input=root/'merged_contract_agreements.json'
+            atomic(agreements_input,merged)
     if not args.injuries or not args.injuries.exists():raise ValueError('Explicit authoritative combined injury input required')
     from live_runtime import fingerprint
     hashes=fingerprint(runtime)
@@ -54,7 +64,7 @@ def run(args):
             for p in(prior/'states').glob('*.json'):shutil.copy2(p,batch/'states'/p.name)
         calibration=args.calibration_cache if args.calibration_cache else batch/'calibration.json'
         def team_run(team):
-            cmd=[sys.executable,str(script),'--canonical',str(runtime),'--skill-dir',str(runtime/'monthly_reconstruction/skill'),'--team',team,'--output',str(batch/'output'),'--through',day,'--state-dir',str(batch/'states'),'--uniform-contracts','--agreements',str(repo/'processed/asset_history/contracts/contract_agreements.json'),'--contract-adjustments',str(repo/'processed/asset_history/contracts/contract_adjustments.json'),'--injuries',str(args.injuries),'--calibration-cache',str(calibration)]
+            cmd=[sys.executable,str(script),'--canonical',str(runtime),'--skill-dir',str(runtime/'monthly_reconstruction/skill'),'--team',team,'--output',str(batch/'output'),'--through',day,'--state-dir',str(batch/'states'),'--uniform-contracts','--agreements',str(agreements_input),'--contract-adjustments',str(repo/'processed/asset_history/contracts/contract_adjustments.json'),'--injuries',str(args.injuries),'--calibration-cache',str(calibration)]
             env={**os.environ,'OPENBLAS_NUM_THREADS':'1','OMP_NUM_THREADS':'1'}
             if prior:env['NBA_OWNER_PRIOR_BATCH']=str(prior)
             else:env.pop('NBA_OWNER_PRIOR_BATCH',None)
