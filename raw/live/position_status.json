@@ -1,5 +1,5 @@
 {
-  "checked_at": "2026-12-05T22:21:16.429973+00:00",
+  "checked_at": "2026-12-06T02:29:05.669898+00:00",
   "seasons": {
     "2027": {
       "year": 2027,
@@ -175,7 +175,7 @@
         "provider": "sportsdataverse",
         "source": "sportsdataverse_lineup",
         "season": 2027,
-        "captured_at": "2026-12-05T22:21:15.356247+00:00",
+        "captured_at": "2026-12-06T02:29:04.618446+00:00",
         "lineups": {
           "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_game_lineups/nba_lineups_2027.csv.gz",
           "sha256": "cd2fabc0f5ec320863776643b1856fd6ec2030a08c247d1b71fc263f60a8558c",
