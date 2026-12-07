@@ -2,8 +2,10 @@ name: Daily Refresh and Deploy
 
 on:
   schedule:
-    # Staggered slots (05:17–12:37 UTC) to hit ~13:00 UTC (5 AM PT) even under GitHub's ~8h cron delay.
-    # If a 05:17/07:23 slot ever fires on time before 10:00 UTC, gate skips it in ~3s.
+    # Staggered slots (02:11–12:37 UTC) to hit ~11:00–13:00 UTC (3–5 AM PT) even under GitHub's ~9–10h cron delay.
+    # If an early slot ever fires on time before 10:00 UTC, gate skips it in ~4s.
+    - cron: "11 2 * * *"
+    - cron: "19 3 * * *"
     - cron: "17 5 * * *"
     - cron: "23 7 * * *"
     - cron: "29 10 * * *"
