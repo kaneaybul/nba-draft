@@ -1,5 +1,5 @@
 {
-  "checked_at": "2026-12-07T14:28:15.731676+00:00",
+  "checked_at": "2026-12-08T13:10:33.769371+00:00",
   "seasons": {
     "2027": {
       "year": 2027,
@@ -7,17 +7,17 @@
       "source": "sdv_nba_lineup_inferred",
       "method": "seconds_weighted_legal_lineup_permutation_posterior",
       "teams_checked": 30,
-      "rows": 490,
+      "rows": 491,
       "prior_asof": "2026-11-14T14:17:55.086194+00:00",
       "note": "Inferred positions conditional on dated priors, not independent positional observations; capture time does not prove completed-game coverage",
-      "lineups": 6394,
-      "lineup_seconds": 1904039.9999999993,
+      "lineups": 6474,
+      "lineup_seconds": 1944359.9999999995,
       "max_slot_mass_error": 6.661338147750939e-16,
       "unknown_prior_ids": [
         "1643113",
         "1643265"
       ],
-      "players": 490,
+      "players": 491,
       "uncertain_players": 68,
       "team_coverage": {
         "ATL": {
@@ -31,9 +31,9 @@
           "games": 23
         },
         "CLE": {
-          "lineup_seconds": 63660.0,
-          "team_seconds": 63660.0,
-          "games": 22
+          "lineup_seconds": 66540.0,
+          "team_seconds": 66540.0,
+          "games": 23
         },
         "NOP": {
           "lineup_seconds": 67440.0,
@@ -51,9 +51,9 @@
           "games": 22
         },
         "DEN": {
-          "lineup_seconds": 58200.00000000001,
-          "team_seconds": 58200.00000000001,
-          "games": 20
+          "lineup_seconds": 61080.00000000001,
+          "team_seconds": 61080.00000000001,
+          "games": 21
         },
         "GSW": {
           "lineup_seconds": 60780.0,
@@ -61,19 +61,19 @@
           "games": 21
         },
         "HOU": {
-          "lineup_seconds": 63360.0,
-          "team_seconds": 63360.0,
-          "games": 22
+          "lineup_seconds": 66240.0,
+          "team_seconds": 66240.0,
+          "games": 23
         },
         "LAC": {
-          "lineup_seconds": 60780.0,
-          "team_seconds": 60780.0,
-          "games": 21
-        },
-        "LAL": {
           "lineup_seconds": 63660.0,
           "team_seconds": 63660.0,
           "games": 22
+        },
+        "LAL": {
+          "lineup_seconds": 66540.0,
+          "team_seconds": 66540.0,
+          "games": 23
         },
         "MIA": {
           "lineup_seconds": 60780.0,
@@ -81,14 +81,14 @@
           "games": 21
         },
         "MIL": {
-          "lineup_seconds": 66240.0,
-          "team_seconds": 66240.0,
-          "games": 23
+          "lineup_seconds": 69120.0,
+          "team_seconds": 69120.0,
+          "games": 24
         },
         "MIN": {
-          "lineup_seconds": 66540.0,
-          "team_seconds": 66540.0,
-          "games": 23
+          "lineup_seconds": 69420.0,
+          "team_seconds": 69420.0,
+          "games": 24
         },
         "BKN": {
           "lineup_seconds": 60780.0,
@@ -96,14 +96,14 @@
           "games": 21
         },
         "NYK": {
-          "lineup_seconds": 63660.0,
-          "team_seconds": 63660.0,
-          "games": 22
+          "lineup_seconds": 66540.0,
+          "team_seconds": 66540.0,
+          "games": 23
         },
         "ORL": {
-          "lineup_seconds": 57900.0,
-          "team_seconds": 57900.0,
-          "games": 20
+          "lineup_seconds": 60780.0,
+          "team_seconds": 60780.0,
+          "games": 21
         },
         "IND": {
           "lineup_seconds": 63360.0,
@@ -116,9 +116,9 @@
           "games": 24
         },
         "PHX": {
-          "lineup_seconds": 60780.0,
-          "team_seconds": 60780.0,
-          "games": 21
+          "lineup_seconds": 63660.0,
+          "team_seconds": 63660.0,
+          "games": 22
         },
         "POR": {
           "lineup_seconds": 66240.0,
@@ -126,9 +126,9 @@
           "games": 23
         },
         "SAC": {
-          "lineup_seconds": 60480.0,
-          "team_seconds": 60480.0,
-          "games": 21
+          "lineup_seconds": 63360.0,
+          "team_seconds": 63360.0,
+          "games": 22
         },
         "SAS": {
           "lineup_seconds": 69420.0,
@@ -136,9 +136,9 @@
           "games": 24
         },
         "OKC": {
-          "lineup_seconds": 63360.0,
-          "team_seconds": 63360.0,
-          "games": 22
+          "lineup_seconds": 66240.0,
+          "team_seconds": 66240.0,
+          "games": 23
         },
         "TOR": {
           "lineup_seconds": 60780.0,
@@ -146,9 +146,9 @@
           "games": 21
         },
         "UTA": {
-          "lineup_seconds": 66840.0,
-          "team_seconds": 66840.0,
-          "games": 23
+          "lineup_seconds": 69720.0,
+          "team_seconds": 69720.0,
+          "games": 24
         },
         "MEM": {
           "lineup_seconds": 69420.0,
@@ -156,9 +156,9 @@
           "games": 24
         },
         "WAS": {
-          "lineup_seconds": 63960.0,
-          "team_seconds": 63960.0,
-          "games": 22
+          "lineup_seconds": 66840.0,
+          "team_seconds": 66840.0,
+          "games": 23
         },
         "DET": {
           "lineup_seconds": 63960.0,
@@ -175,24 +175,24 @@
         "provider": "sportsdataverse",
         "source": "sportsdataverse_lineup",
         "season": 2027,
-        "captured_at": "2026-12-07T14:28:14.761661+00:00",
+        "captured_at": "2026-12-08T13:10:32.469775+00:00",
         "lineups": {
           "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_game_lineups/nba_lineups_2027.csv.gz",
-          "sha256": "059bcf2e1c5019ea3b02b4cbe42757ce8d7b6d033109cc2ae087270052f859ef",
-          "last_modified": "Sun, 06 Dec 2026 15:18:15 GMT",
-          "bytes": 512125
+          "sha256": "12fcf8f7378d0fb023bd22d0abdc6dc2b1abfcd3a6e8923c66d76138af572bbf",
+          "last_modified": "Mon, 07 Dec 2026 15:17:43 GMT",
+          "bytes": 522536
         },
         "pbp": {
           "url": "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/nba_stats_pbp/nba_play_by_play_2027.csv.gz",
-          "sha256": "63a29d9a06d29e7ed3716aecbed80328b5c2e61610aad30756336266e459e7d2",
-          "last_modified": "Sun, 06 Dec 2026 15:18:03 GMT",
-          "bytes": 7264116
+          "sha256": "f7969ed21b05397c4cb634d1d62b52c56fd30712c01cc9ca1938ab8e79e6e41e",
+          "last_modified": "Mon, 07 Dec 2026 15:17:28 GMT",
+          "bytes": 7414769
         },
-        "source_event_rows": 169237,
-        "source_lineup_rows": 169237,
-        "duplicate_lineup_rows_deduplicated": 8592,
-        "games": 329,
-        "source_games": 329,
+        "source_event_rows": 172700,
+        "source_lineup_rows": 172700,
+        "duplicate_lineup_rows_deduplicated": 8759,
+        "games": 336,
+        "source_games": 336,
         "excluded_games": [],
         "reviewed_quarantine_receipt_sha256": null,
         "invalid_zero_duration_rows_ignored": 0,
@@ -3161,6 +3161,69 @@
             "away_score": 102,
             "periods": 4,
             "team_seconds": 2879.999999999999
+          },
+          {
+            "game_id": "0022601205",
+            "home_team_id": 1610612745,
+            "away_team_id": 1610612756,
+            "home_score": 121,
+            "away_score": 110,
+            "periods": 4,
+            "team_seconds": 2879.9999999999995
+          },
+          {
+            "game_id": "0022601206",
+            "home_team_id": 1610612762,
+            "away_team_id": 1610612749,
+            "home_score": 136,
+            "away_score": 109,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022601207",
+            "home_team_id": 1610612739,
+            "away_team_id": 1610612753,
+            "home_score": 105,
+            "away_score": 118,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022601208",
+            "home_team_id": 1610612752,
+            "away_team_id": 1610612764,
+            "home_score": 112,
+            "away_score": 115,
+            "periods": 4,
+            "team_seconds": 2880.0000000000005
+          },
+          {
+            "game_id": "0022601209",
+            "home_team_id": 1610612750,
+            "away_team_id": 1610612746,
+            "home_score": 105,
+            "away_score": 104,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022601210",
+            "home_team_id": 1610612760,
+            "away_team_id": 1610612747,
+            "home_score": 113,
+            "away_score": 117,
+            "periods": 4,
+            "team_seconds": 2880.0
+          },
+          {
+            "game_id": "0022601211",
+            "home_team_id": 1610612743,
+            "away_team_id": 1610612758,
+            "home_score": 115,
+            "away_score": 102,
+            "periods": 4,
+            "team_seconds": 2880.0000000000005
           }
         ],
         "coverage_note": "Provider game IDs and period totals verified; official latest-game coverage must be compared separately; no inferred through date"
