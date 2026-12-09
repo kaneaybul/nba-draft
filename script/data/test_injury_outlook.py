@@ -94,6 +94,21 @@ class InjuryOutlookTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Incomplete"):
             schedule_games(dict(season=dict(year=2027), events=[]), 2027, datetime.now(timezone.utc))
 
+    def test_excludes_nba_cup_championship_83rd_game(self):
+        now = datetime(2026, 12, 9, 15, 0, tzinfo=timezone.utc)
+        events = [
+            dict(id=str(i), season=dict(year=2027), seasonType=dict(type=2),
+                 date="2026-12-20T01:00Z", competitions=[dict(status=dict(type=dict(completed=False)), notes=[])])
+            for i in range(82)
+        ]
+        events.append(dict(
+            id="999999", season=dict(year=2027), seasonType=dict(type=2),
+            date="2026-12-12T01:00Z",
+            competitions=[dict(status=dict(type=dict(completed=False)), notes=[dict(type="event", headline="NBA Cup Championship")])],
+        ))
+        games, completed, tbd = schedule_games(dict(season=dict(year=2027), events=events), 2027, now)
+        self.assertEqual((len(games), completed, tbd), (82, 0, 0))
+
     def test_expired_review_remains_uncertain(self):
         row = self.parse("He will be re-evaluated in two weeks.", reported="2026-10-01T18:00Z")
         self.assertIsNone(row["return_earliest"])

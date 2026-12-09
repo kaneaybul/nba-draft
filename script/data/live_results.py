@@ -2,11 +2,19 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 ALIASES = {'UTAH':'UTA','GS':'GSW','NY':'NYK','NO':'NOP','SA':'SAS','WSH':'WAS','PHO':'PHX','BRK':'BKN'}
+def is_cup_championship(event):
+    for comp in event.get('competitions', []):
+        for note in comp.get('notes', []):
+            if 'cup championship' in str(note.get('headline', '')).lower():
+                return True
+    return False
+
 def build_results(schedules, season, now):
     games = {}
     all_ids = set()
     for team, payload in schedules.items():
-        events = [e for e in payload.get('events',[]) if int(e.get('seasonType',{}).get('type',0))==2]
+        events = [e for e in payload.get('events',[])
+                  if int(e.get('seasonType',{}).get('type',0))==2 and not is_cup_championship(e)]
         if len(events)<70: raise ValueError('Incomplete current schedule: '+team)
         for event in events:
             all_ids.add(str(event['id']))

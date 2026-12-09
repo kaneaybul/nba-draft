@@ -144,12 +144,21 @@ def parse_timeline(injury, season, today):
     return result
 
 
+def _is_cup_championship(event):
+    for comp in event.get("competitions", []):
+        for note in comp.get("notes", []):
+            if "cup championship" in str(note.get("headline", "")).lower():
+                return True
+    return False
+
+
 def schedule_games(payload, season, now):
     if int(payload.get("season", {}).get("year", 0)) != season:
         raise ValueError("ESPN schedule season does not match injury season")
     events = {str(e["id"]): e for e in payload.get("events", [])
               if int(e.get("season", {}).get("year", 0)) == season
-              and int(e.get("seasonType", {}).get("type", 0)) == 2}
+              and int(e.get("seasonType", {}).get("type", 0)) == 2
+              and not _is_cup_championship(e)}
     if not 70 <= len(events) <= 82:
         raise ValueError(f"Incomplete regular-season schedule: {len(events)} events")
     games = []
@@ -247,6 +256,7 @@ def build_outlook(feed, schedules, now, news_reports=()):
             report_time = iso_datetime(injury["date"])
             completed_since_report = len({str(event["id"]) for event in schedules[team].get("events", [])
                 if int(event.get("seasonType", {}).get("type", 0)) == 2
+                and not _is_cup_championship(event)
                 and event.get("competitions", [{}])[0].get("status", {}).get("type", {}).get("completed", False)
                 and iso_datetime(event["date"]) >= report_time})
             link = next((x["href"] for x in athlete.get("links", []) if "news" in x.get("rel", []) and x["href"].startswith("https://")), "https://www.espn.com/nba/injuries")
