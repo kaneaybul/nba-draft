@@ -13,4 +13,10 @@ class Results(unittest.TestCase):
   with self.assertRaises(ValueError):build_results(d,2027,now)
  def test_reject_partial_schedule(self):
   with self.assertRaises(ValueError):build_results({'UTA':{'events':[]}},2027,datetime.now(timezone.utc))
+ def test_excludes_nba_cup_championship(self):
+  d,now=self.data()
+  cup=dict(id='999999',seasonType={'type':2},date='2026-10-22T01:00:00Z',competitions=[{'notes':[{'type':'event','headline':'NBA Cup Championship'}],'status':{'type':{'completed':True}},'competitors':[{'homeAway':'home','team':{'abbreviation':'BOS'},'score':{'value':112}},{'homeAway':'away','team':{'abbreviation':'SA'},'score':{'value':108}}]}])
+  d['UTA']['events'].append(cup)
+  r=build_results(d,2027,now)
+  self.assertEqual([g['game_id'] for g in r['games']],['0'])
 if __name__=='__main__':unittest.main()
