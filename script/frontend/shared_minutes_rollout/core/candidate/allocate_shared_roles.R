@@ -18,7 +18,8 @@ if(!setequal(players$id,roles$nba_id)) stop("Incomplete player forecast")
 roles$expected_minutes <- roles$probability*roles$conditional_mpg
 if("forecast_version" %in% names(roles)) {
   known <- c("shared-minutes-comparables-career-v2-complete-outcomes",
-             "shared-minutes-comparables-career-v3-conditional-tail")
+             "shared-minutes-comparables-career-v3-conditional-tail",
+             "shared-minutes-monotonic-hurdle-v4")
   if(anyNA(roles$forecast_version) || length(unique(roles$forecast_version)) != 1L ||
      !all(roles$forecast_version %in% known))
     stop("Unknown or mixed horizon forecast version")
