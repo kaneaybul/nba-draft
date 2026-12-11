@@ -41,7 +41,7 @@ export type AttributionLedger = { team: string; method: string; valuation_method
 export function aggregateAttribution(ledger: AttributionLedger, start: string, end: string, opening: number, closing: number, valuationMethod?: string): AttributionAnalysis | null {
   const split = hasSplitDraftAccounting(valuationMethod);
   const expectedKeys = accountingCategoryKeys(split,valuationMethod==='peak4-payroll-0.8-v20-sparse-direct-role-refit-20261116-evidence-v2-transient-roster');
-  const expectedAttribution = valuationMethod==='peak4-payroll-0.8-v20-sparse-direct-role-refit-20261116-evidence-v2-transient-roster'?'forecast-based-attribution-v12-sparse-refit-20261116-evidence-v2-transient-roster':split ? 'forecast-based-attribution-v9' : (valuationMethod === 'peak4-payroll-0.8-v13' || valuationMethod === 'peak4-payroll-0.8-v14' || valuationMethod === 'peak4-payroll-0.8-v15' || valuationMethod === 'peak4-payroll-0.8-v16')
+  const expectedAttribution = valuationMethod==='peak4-payroll-0.8-v20-sparse-direct-role-refit-20261116-evidence-v2-transient-roster'?'forecast-based-attribution-v12-sparse-refit-20261116-evidence-v2-transient-roster':split ? 'forecast-based-attribution-v9' : (valuationMethod === 'peak4-payroll-0.8-v13' || valuationMethod === 'peak4-payroll-0.8-v14' || valuationMethod === 'peak4-payroll-0.8-v15' || valuationMethod === 'peak4-payroll-0.8-v16' || valuationMethod === 'peak4-payroll-0.8-v21')
     ? 'forecast-based-attribution-v8'
     : /^peak4-payroll-0\.8-v(?:[1-9]|1[0-2])$/.test(valuationMethod ?? '')
       ? 'forecast-based-attribution-v7' : null;

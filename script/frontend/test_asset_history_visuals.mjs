@@ -83,6 +83,10 @@ assert.ok(aggregateAttribution(v16,'a','c',100,110,v16.valuation_method));
 assert.equal(aggregateAttribution(v15,'a','c',100,110,v16.valuation_method),null,'Stale v15 ledger must not satisfy v16');
 assert.equal(aggregateAttribution({...v16,method:'forecast-based-attribution-v7'},'a','c',100,110,v16.valuation_method),null,'v16 must reject stale v7 attribution');
 assert.equal(aggregateAttribution({...v16,valuation_method:'peak4-payroll-0.8-v17'},'a','c',100,110,'peak4-payroll-0.8-v17'),null,'Unknown future pairs fail closed');
+const v21={...v16,valuation_method:'peak4-payroll-0.8-v21'};
+assert.ok(aggregateAttribution(v21,'a','c',100,110,v21.valuation_method));
+assert.equal(aggregateAttribution(v16,'a','c',100,110,v21.valuation_method),null,'Stale v16 ledger must not satisfy v21');
+assert.equal(aggregateAttribution({...v21,method:'forecast-based-attribution-v7'},'a','c',100,110,v21.valuation_method),null,'v21 must reject stale v7 attribution');
 const combined=aggregateAttribution(ledger,'a','c',100,110,'peak4-payroll-0.8-v5');
 assert.ok(combined);assert.equal(combined.categories.draft,20);assert.equal(combined.categories.contracts,-10);assert.equal(combined.change,10);assert.equal(Object.keys(combined.categories).length,10);
 assert.equal(aggregateAttribution(ledger,'a','c',100,111,'peak4-payroll-0.8-v5'),null,'Never show a chart that does not match canonical totals');
@@ -155,11 +159,11 @@ const selector=existsSync(selectorPath)?JSON.parse(readFileSync(selectorPath,'ut
 const expectedSparseMethod='peak4-payroll-0.8-v20-sparse-direct-role-refit-20261116-evidence-v2-transient-roster';
 const expectedSparseAttribution='forecast-based-attribution-v12-sparse-refit-20261116-evidence-v2-transient-roster';
 if(selector){
- if(selector.asset_history_version==='v16'){
-  assert.equal(selector.method,'peak4-payroll-0.8-v16');
+ if(selector.asset_history_version==='v16'||selector.asset_history_version==='v21'){
+  assert.equal(selector.method,`peak4-payroll-0.8-${selector.asset_history_version}`);
   assert.equal(selector.attribution_method,'forecast-based-attribution-v8');
  }else{
-  assert.equal(selector.asset_history_version,'v20','Independent history selector must name a verified release (v16 or v20)');
+  assert.equal(selector.asset_history_version,'v20','Independent history selector must name a verified release (v16, v20, or v21)');
   assert.equal(selector.method,expectedSparseMethod);
   assert.equal(selector.attribution_method,expectedSparseAttribution);
  }
@@ -177,13 +181,14 @@ if(existsSync(resolve(data,'manifest.json'))){
   assert.equal(book.method,selector.attribution_method);
   assert.equal(book.valuation_method,selector.method);
  }
- if(version==='v16') {
+ const priorVersion=version==='v21'?'v16':version==='v16'?'v15':null;
+ if(priorVersion && existsSync(resolve(publicRoot,`data/asset_history/${priorVersion}/attribution/${manifest.teams[0].team}.json`))) {
   for(const team of manifest.teams) {
-   const stale=JSON.parse(readFileSync(resolve(publicRoot,`data/asset_history/v15/attribution/${team.team}.json`),'utf8'));
+   const stale=JSON.parse(readFileSync(resolve(publicRoot,`data/asset_history/${priorVersion}/attribution/${team.team}.json`),'utf8'));
    const first=team.points[0], last=team.points.at(-1);
-   assert.equal(aggregateAttribution(stale,first.date,last.date,first.total,last.total,manifest.method),null,`${team.team}: actual stale v15 ledger must not satisfy v16`);
+   assert.equal(aggregateAttribution(stale,first.date,last.date,first.total,last.total,manifest.method),null,`${team.team}: actual stale ${priorVersion} ledger must not satisfy ${version}`);
   }
-  console.log('Actual stale v15 ledger rejection passed for all 30 teams.');
+  console.log(`Actual stale ${priorVersion} ledger rejection passed for all 30 teams.`);
  }
  for (const book of Object.values(books)) {
   const dealIds = new Set();

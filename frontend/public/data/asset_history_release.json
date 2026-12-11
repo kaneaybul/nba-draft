@@ -1,6 +1,6 @@
 {
-  "asset_history_version": "v16",
-  "method": "peak4-payroll-0.8-v16",
+  "asset_history_version": "v21",
+  "method": "peak4-payroll-0.8-v21",
   "attribution_method": "forecast-based-attribution-v8",
-  "scope": "Live daily-refreshed Asset History matching current valuation feed"
+  "scope": "Live daily-refreshed Asset History with monotonic minutes and point-in-time unsigned retention accounting"
 }

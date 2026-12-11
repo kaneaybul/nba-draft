@@ -46,6 +46,21 @@ def clock(a,exposures,market=None,closing_asset=None):
                 method='frozen annual rates and expected-peak premium; missing new tail rate carried flat')
 
 
+def _annual_pricing_by_season(asset):
+    rows=(asset or {}).get('details',{}).get('rolling_impact',{}).get('annual_pricing_rows')or[]
+    return {int(r['season']):r for r in rows}
+
+def _row_p_ret(row):
+    if not row:return 1.
+    val=row.get('unsigned_retention_probability')
+    return float(val)if val not in(None,'')else 1.
+
+def _is_unsigned_row(row):
+    if not row:return False
+    val=row.get('is_unsigned_market_year')
+    return val is True or str(val).lower()=='true'
+
+
 def market_reference(a,dt,caps,market):
     """Entry quote at the existing market-salary policy, before actual terms.
 
@@ -62,9 +77,20 @@ def market_reference(a,dt,caps,market):
     anchor=max(y for y in caps if f'{y-1}-06-30'<=dt)
     cohort=int(float(a.get('details',{}).get('draft_year')or 2000))
     completed=int(dt[:4])+(int(dt[5:7])>=7)-1
+    pricing=_annual_pricing_by_season(a)
     production=[];assets=[];exposure=[];audit=[]
     for r in annual:
-        year=int(r['season']);p=r['production']
+        year=int(r['season']);p=r['production'];prow=pricing.get(year)
+        if _is_unsigned_row(prow):
+            ref_p=p;ref_asset=r['asset'];declined=(ref_p==0. and ref_asset==0.)
+            cost=(1.8*ref_p-ref_asset)/0.8 if not declined else 0.
+            method='already_unsigned_market_year';scale=_row_p_ret(prow)
+            production.append(ref_p);assets.append(ref_asset);exposure.append(r['exposure'])
+            audit.append(dict(season=year,exposure=r['exposure'],underlying_production=p,
+                              market_salary=cost,reference_production=ref_p,
+                              reference_asset=ref_asset,continuation_declined=declined,
+                              salary_model=method,market_scale=scale))
+            continue
         cap=caps[anchor][0]*1.05**(year-anchor)
         budget=caps[anchor][1]*1.05**(year-anchor)
         cost,method,scale=market.expected(p*cap/CAP,budget,cap,max(0,year-cohort-1),completed)
@@ -122,7 +148,7 @@ def player_bridge(team,ctx):
         return production_bucket(int(float(year)),dt) if year and endpoint_active(d) else 'player'
     contract_names=defaultdict(list)
     for r in contracts:contract_names[name_key(r['player_name'])].append(r)
-    def contract_change(a,start,end):
+    def contract_change(a,start,end,prev=None):
         k=name_key(a['name']);matches=[r for r in contract_names[k] if name_key(r['player_name'])==k and not r.get('adjustment_only')and start<r['known_from']<=end and r.get('contract_type')!='ROOKIE SCALE CONTRACT']
         if not matches:return None
         latest=max(matches,key=lambda r:r['known_from']);before=(date.fromisoformat(latest['known_from'])-timedelta(days=1)).isoformat()
@@ -131,18 +157,29 @@ def player_bridge(team,ctx):
         old,_,_=agreements_at(agreements,a['name'],pid,before,name_key,lambda y,*_:cap_at(y,end))
         old={int(r['year']):r for r in old};annual=a['details'].get('annual_values',[])
         if not annual:return None
+        cur_pricing=_annual_pricing_by_season(a);prev_pricing=_annual_pricing_by_season(prev)
+        prev_unsigned_p_ret=next((_row_p_ret(row)for _,row in sorted(prev_pricing.items())if _is_unsigned_row(row)),None)
         p=[];v=[];e=[]
         cohort=int(float(a['details'].get('draft_year')or 2000));completed=int(end[:4])+(int(end[5:7])>=7)-1
         for r in annual:
-            y=int(r['season']);production=r['production'];cell=old.get(y)
+            y=int(r['season']);cell=old.get(y);cur_row=cur_pricing.get(y)
+            cur_p_ret=_row_p_ret(cur_row)if _is_unsigned_row(cur_row)else 1.
+            raw_p=(r['production']/cur_p_ret)if cur_p_ret>1e-9 else 0.
             if cell:
+                production=raw_p
                 cost=cell['amount']*CAP/cap_at(y,end)
                 if cell.get('waiver_option_verified'):
                     guarantee=cell['waiver_guaranteed_amount_asof']*CAP/cap_at(y,end)
                     if 1.8*production-.8*cost<-.8*guarantee:production=0.;cost=guarantee
             else:
-                cp=cap_at(y,end);cost=market.expected(production*cp/CAP,budget_at(y,end),cp,max(0,y-cohort-1),completed)[0]*CAP/cp
-                if 1.8*production-.8*cost<0:production=0.;cost=0.
+                cp=cap_at(y,end);cost=market.expected(raw_p*cp/CAP,budget_at(y,end),cp,max(0,y-cohort-1),completed)[0]*CAP/cp
+                if 1.8*raw_p-.8*cost<0:production=0.;cost=0.
+                else:
+                    if y in prev_pricing and _is_unsigned_row(prev_pricing[y]):before_p_ret=_row_p_ret(prev_pricing[y])
+                    elif prev_unsigned_p_ret is not None:before_p_ret=prev_unsigned_p_ret
+                    elif _is_unsigned_row(cur_row):before_p_ret=cur_p_ret
+                    else:before_p_ret=1.
+                    production=raw_p*before_p_ret;cost=cost*before_p_ret
             p.append(production);v.append(1.8*production-.8*cost);e.append(r['exposure'])
         beforeq=quote_window(p,v,e);currentq=quote_window([r['production']for r in annual],[r['asset']for r in annual],e)
         return dict(value=currentq['quote']-beforeq['quote'],production_component=currentq['production_quote']-beforeq['production_quote'],date=latest['known_from'],type=latest.get('contract_type'),player=a['name'])
@@ -181,7 +218,7 @@ def player_bridge(team,ctx):
             attribute(a,'contracts','Remaining contract-year mix',financial)
         def revalue(a,before,before_peak,isnew=False):
             aid=a['id'];key=name_key(a['name']);total=a['value']-before
-            decision=None if isnew else contract_change(a,start,end)
+            decision=None if isnew else contract_change(a,start,end,old.get(aid))
             extension_p=decision['production_component']if decision else 0.
             # A padded endpoint is already contract-neutral. The ordinary
             # continuation counterfactual must not subtract a production gain

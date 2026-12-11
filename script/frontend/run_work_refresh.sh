@@ -153,7 +153,7 @@ if [[ "$contracts_refreshed" -eq 1 ]]; then
     cat "$work/asset_refresh.log" >&2
     echo "::warning::Asset history refresh paused for review; retaining last validated asset-history snapshot."
     git checkout -- frontend/public/data/asset_history/ processed/asset_history/picks/trained_pick_model.json 2>/dev/null || true
-    rm -f frontend/public/data/asset_history/v16/teams/*.json
+    rm -f frontend/public/data/asset_history/v16/teams/*.json frontend/public/data/asset_history/v21/teams/*.json
     python3 script/asset_history/materialize.py --repo "$repo"
     python3 - "$work/asset_refresh.log" "$pending_reviews" <<'PY'
 import json, pathlib, sys

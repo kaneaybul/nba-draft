@@ -20,13 +20,13 @@ export function AssetHistoryWorkspace(){
  const [leagueLoading,setLeagueLoading]=useState(false);
 
  const [attributionError,setAttributionError]=useState('');
- const [historyVersion,setHistoryVersion]=useState('v16');
+ const [historyVersion,setHistoryVersion]=useState('v21');
  const scope=manifest?`${historyVersion}/${manifest.method}`:'';
  const ledgers=ledgerCache?.scope===scope?ledgerCache.books:{};
  const ledger=ledgers[team];
  const [refreshStatus,setRefreshStatus]=useState<RefreshStatus|null>(null);
  useEffect(()=>{const f=()=>setRevision(x=>x+1);const timer=window.setInterval(f,60000);window.addEventListener('focus',f);return()=>{clearInterval(timer);window.removeEventListener('focus',f);};},[]);
- useEffect(()=>{const c=new AbortController();read<{history_version?:string;asset_history_version?:string}>('/data/asset_history_release.json',c.signal).then(async metadata=>{const version=metadata.asset_history_version??metadata.history_version;if(version!=='v16'&&version!=='v17'&&version!=='v18'&&version!=='v19'&&version!=='v20')throw Error('The current asset valuation release is unavailable.');const m=await read<Manifest>(`/data/asset_history/${version}/manifest.json`,c.signal);setHistoryVersion(version);setManifest(m);setError('');}).catch(e=>{if(!c.signal.aborted)setError(String(e.message));});return()=>c.abort();},[revision]);
+ useEffect(()=>{const c=new AbortController();read<{history_version?:string;asset_history_version?:string}>('/data/asset_history_release.json',c.signal).then(async metadata=>{const version=metadata.asset_history_version??metadata.history_version;if(version!=='v16'&&version!=='v17'&&version!=='v18'&&version!=='v19'&&version!=='v20'&&version!=='v21')throw Error('The current asset valuation release is unavailable.');const m=await read<Manifest>(`/data/asset_history/${version}/manifest.json`,c.signal);setHistoryVersion(version);setManifest(m);setError('');}).catch(e=>{if(!c.signal.aborted)setError(String(e.message));});return()=>c.abort();},[revision]);
  useEffect(()=>{const c=new AbortController();read<RefreshStatus>(`/data/asset_history/${historyVersion}/refresh_status.json`,c.signal).then(setRefreshStatus).catch(()=>{});return()=>c.abort();},[revision,historyVersion]);
  useEffect(()=>{
   if(!manifest)return;

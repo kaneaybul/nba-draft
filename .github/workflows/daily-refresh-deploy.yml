@@ -46,7 +46,7 @@ jobs:
           today="$(date -u +%F)"
           cutoff="${today}T11:00"
           live_ts="$(curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/main/frontend/public/data/live_status.json?t=$(date +%s)" 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print((d.get("generated_at") or "")[:16])' 2>/dev/null || true)"
-          ah_date="$(curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/main/frontend/public/data/asset_history/v16/refresh_status.json?t=$(date +%s)" 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("observation_date") if d.get("status")=="success" else "")' 2>/dev/null || true)"
+          ah_date="$(curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/main/frontend/public/data/asset_history/v21/refresh_status.json?t=$(date +%s)" 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("observation_date") if d.get("status")=="success" else "")' 2>/dev/null || true)"
           if [ -n "$live_ts" ] && [[ "$live_ts" > "$cutoff" || "$live_ts" == "$cutoff" ]] && [ "$ah_date" = "$today" ]; then
             echo "Today's morning refresh ($live_ts, asset_history=$ah_date) already completed; skipping backup schedule slot."
             echo "should_run=false" >> "$GITHUB_OUTPUT"
@@ -59,7 +59,7 @@ jobs:
     needs: gate
     if: needs.gate.outputs.should_run == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Checkout main
         uses: actions/checkout@v4

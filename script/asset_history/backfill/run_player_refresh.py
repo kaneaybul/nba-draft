@@ -321,6 +321,65 @@ def _install_shared_minutes_overlay(repo,runtime):
         src=src.replace(old,new,1)
     target_py.write_text(src)
 
+def _install_unsigned_retention_overlay(repo,runtime):
+    proj=runtime/'monthly_reconstruction/projections'
+    shutil.copy2(repo/'script/asset_history/backfill/unsigned_retention.py',proj/'unsigned_retention.py')
+    target_py=proj/'integrate_monthly.py'
+    src=target_py.read_text()
+    if '_unsigned_retention_model' in src:return
+    replacements=[
+        (
+            "from expected_contracts import ExpectedContracts,minimum_salary\n",
+            "from expected_contracts import ExpectedContracts,minimum_salary\n"
+            "from unsigned_retention import UnsignedRetentionModel,is_rfa_boundary as _is_rfa_boundary\n",
+        ),
+        (
+            "    contract_model=ExpectedContracts(src.caps)\n",
+            "    contract_model=ExpectedContracts(src.caps)\n"
+            "    _unsigned_retention_model=UnsignedRetentionModel(ROOT,getattr(src,'retention_agreements',[]))\n",
+        ),
+        (
+            "            person_annual=[]\n",
+            "            person_annual=[]\n"
+            "            _first_unsigned_p_ret=None\n",
+        ),
+        (
+            "                is_unsigned=False;market_floor_applied=False;estimated_signed_cost=False\n",
+            "                is_unsigned=False;_unsigned_p_ret=1.;market_floor_applied=False;estimated_signed_cost=False\n",
+        ),
+        (
+            "                    if is_unsigned and app_asset<0:\n"
+            "                        app_asset=0.;app_option_production=0.;market_floor_applied=True\n",
+            "                    if is_unsigned:\n"
+            "                        if _first_unsigned_p_ret is None:\n"
+            "                            _mpg_est=(st.minutes/st.games) if st.games>0 else 0.\n"
+            "                            _rfa_flag=_is_rfa_boundary(draft,year,forecast_yos)\n"
+            "                            _first_unsigned_p_ret=_unsigned_retention_model.predict(completed,st.total,st.age,_mpg_est,_rfa_flag)\n"
+            "                        _unsigned_p_ret=_first_unsigned_p_ret\n"
+            "                    if is_unsigned and app_asset<0:\n"
+            "                        app_asset=0.;app_option_production=0.;market_floor_applied=True\n"
+            "                    elif is_unsigned and _unsigned_p_ret<1.:\n"
+            "                        app_asset*=_unsigned_p_ret;app_option_production*=_unsigned_p_ret\n",
+        ),
+        (
+            "                if is_unsigned and app_prior is not None and app_prior<0:\n"
+            "                    app_prior=0.;app_prior_production=0.;prior_option_declined=True\n",
+            "                if is_unsigned and app_prior is not None and app_prior<0:\n"
+            "                    app_prior=0.;app_prior_production=0.;prior_option_declined=True\n"
+            "                elif is_unsigned and app_prior is not None and _unsigned_p_ret<1.:\n"
+            "                    app_prior*=_unsigned_p_ret;app_prior_production*=_unsigned_p_ret\n",
+        ),
+        (
+            "                        'is_unsigned_market_year':is_unsigned,'market_continuation_option_floor_applied':market_floor_applied,\n",
+            "                        'is_unsigned_market_year':is_unsigned,'unsigned_retention_probability':_unsigned_p_ret if is_unsigned else 1.,'market_continuation_option_floor_applied':market_floor_applied,\n",
+        ),
+    ]
+    for old,new in replacements:
+        if old not in src:
+            raise ValueError('Failed to apply unsigned-retention overlay to integrate_monthly.py: anchor not found: '+old[:60])
+        src=src.replace(old,new,1)
+    target_py.write_text(src)
+
 def run(args):
     repo=args.repo.resolve();runtime=args.runtime_dir.resolve();output=args.output.resolve();output.mkdir(parents=True,exist_ok=True)
     previous_state=args.state_dir.resolve();previous_state.mkdir(parents=True,exist_ok=True)
@@ -331,6 +390,7 @@ def run(args):
     reseed=stage_state(previous_state,state,args.as_of,args.reseed or policy_changed)
     seed=repo/'processed/asset_history/canonical_runtime_seed.zip'
     if not args.prepared_runtime:unpack(seed,runtime)
+    _install_unsigned_retention_overlay(repo,runtime)
     if os.environ.get('NBA_SHARED_NATIVE_CONFIG'):
         _install_shared_minutes_overlay(repo,runtime)
     results_path=repo/'raw/live/results.json'

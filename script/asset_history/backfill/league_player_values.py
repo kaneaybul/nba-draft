@@ -219,6 +219,7 @@ def make_source(canonical,skill_dir,team,agreements,uniform_contracts=False):
         refs=refs[(refs.team==team)&~refs.player_departed]
         src.rotations=pd.DataFrame([{'cutoff_date':r.cutoff_date,'nba_id':r.nba_id,
           'projected_minutes_per_team_game':float(r.expected_mpg),'source_day':r.cutoff_date,'is_carried':False}for r in refs.itertuples()if pd.notna(r.nba_id)])
+    src.retention_agreements=agreements
     return model,src,coverage
 
 

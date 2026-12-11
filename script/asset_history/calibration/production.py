@@ -41,7 +41,7 @@ def prepare(runtime,repo,state,output):
            runtime/'monthly_reconstruction/projections/valuation_engine.py',
            *[runtime/f'app_model/impact_{y}.json'for y in range(2016,last+1)],
            *[Path(__file__).with_name(n)for n in ('production.py','path_model.py','historical.py','run_backtest.py','endpoint_model.py','endpoint_paths.py','legacy_v4.py','padding_ramp.py')]]
-    files += [Path(__file__).parents[1]/n for n in ('rolling_context.py','frozen_pricing.py','rolling_impact.py')]
+    files += [Path(__file__).parents[1]/n for n in ('rolling_context.py','frozen_pricing.py','rolling_impact.py','backfill/unsigned_retention.py')]
     hashes=[(p.name,hashlib.sha256(p.read_bytes()).hexdigest())for p in files]
     pick=json.loads((repo/'processed/asset_history/picks/trained_pick_model.json').read_text())
     cost_inputs={'rows':[{k:r.get(k)for k in ('pick','annual_full_rookie_scale_reporting_dollars','annual_paid_cost_fraction')}for r in pick['pick_curve']],
@@ -250,6 +250,8 @@ class PathCalibrator:
                         c[i,j]=salary*REPORTING_CAP/nominal_cap
                     decline=1.8*p[:,j]-.8*c[:,j]<0
                     p[decline,j]=0;c[decline,j]=0
+                    p_ret=float(row['unsigned_retention_probability'])if row.get('unsigned_retention_probability')not in(None,'')else 1.
+                    if p_ret<1.:p[:,j]*=p_ret;c[:,j]*=p_ret
                 else:
                     cell=cells.get(year)
                     if cell and cell.get('waiver_option_verified'):
