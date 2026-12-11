@@ -15,9 +15,76 @@ def observation_dates(runtime):
     if expected-ownership:raise ValueError('Missing ownership snapshot for source observation')
     return sorted(expected)
 
+def _team_worker(task):
+    import contextlib, traceback
+    from argparse import Namespace
+    import league_player_values as lpv
+    team,day,runtime,repo,batch,agreements_input,injuries,calibration,prior=task
+    os.environ['OPENBLAS_NUM_THREADS']='1'
+    os.environ['OMP_NUM_THREADS']='1'
+    if prior:os.environ['NBA_OWNER_PRIOR_BATCH']=str(prior)
+    else:os.environ.pop('NBA_OWNER_PRIOR_BATCH',None)
+    ns=Namespace(
+        canonical=runtime,
+        skill_dir=runtime/'monthly_reconstruction/skill',
+        team=team,
+        output=batch/'output',
+        through=day,
+        state_dir=batch/'states',
+        uniform_contracts=True,
+        agreements=agreements_input,
+        contract_adjustments=repo/'processed/asset_history/contracts/contract_adjustments.json',
+        injuries=injuries,
+        injury_review=None,
+        calibration_cache=calibration,
+    )
+    log_path=batch/f'{team}.log'
+    with log_path.open('w')as log, contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
+        try:
+            lpv.run(ns)
+        except Exception:
+            traceback.print_exc()
+            tail=log_path.read_text(errors='replace').splitlines()[-15:]
+            raise RuntimeError(f'{day} {team} failed; see {log_path}\n'+'\n'.join(tail))
+    for name in('monthly_position_usage.csv','monthly_adaptive_calibration.csv'):
+        path=batch/'output'/team/name
+        if not path.exists():continue
+        with path.open()as f:
+            reader=csv.DictReader(f);fields=reader.fieldnames;records=[r for r in reader if r.get('cutoff_date',day)==day]
+        with path.open('w')as f:
+            writer=csv.DictWriter(f,fieldnames=fields);writer.writeheader();writer.writerows(records)
+
+
+def _warm_static_cache(runtime,repo,agreements_input,injuries):
+    import league_player_values as lpv
+    for path in (
+        agreements_input,
+        repo/'processed/asset_history/contracts/contract_adjustments.json',
+        injuries,
+        runtime/'monthly_reconstruction/league_ownership/monthly_league_rosters.json',
+        runtime/'monthly_reconstruction/skill/coverage_summary.json',
+        runtime/'monthly_reconstruction/skill/monthly_skill_observations.json',
+        runtime/'monthly_reconstruction/pick_forecasts/raw/dunks_ratings_2022-01-01.json',
+        runtime/'direct_future_minutes.json',
+    ):
+        if path and path.exists():lpv._read_json_cached(path)
+    for path in (
+        runtime/'monthly_reconstruction/skill/monthly_blended_skills.csv',
+        runtime/'monthly_reconstruction/league_ownership/monthly_role_anchors.csv',
+    ):
+        if path.exists():lpv._read_csv_cached(path)
+    agreements=list(lpv._read_json_cached(agreements_input))
+    adj_path=repo/'processed/asset_history/contracts/contract_adjustments.json'
+    if adj_path.exists():
+        agreements+=[{**r,'adjustment_only':True,'salaries':[]}for r in lpv._read_json_cached(adj_path)]
+    _,src=lpv._get_base_source(runtime,runtime/'monthly_reconstruction/skill',agreements,True)
+    import role_smoothing
+    lpv._build_role_smoother(role_smoothing,src,runtime,runtime/'monthly_reconstruction/skill','ATL')
+
+
 def run(args):
     root=args.output.resolve();root.mkdir(parents=True,exist_ok=True)
-    runtime=args.canonical.resolve();repo=args.repo.resolve();script=Path(__file__).with_name('league_player_values.py')
+    runtime=args.canonical.resolve();repo=args.repo.resolve()
     agreements=repo/'processed/asset_history/contracts/contract_agreements.json'
     if not agreements.exists():
         import gzip
@@ -56,48 +123,41 @@ def run(args):
         if manifest['model_source_hashes']!=hashes:raise ValueError('Replay model changed; use fresh output')
         owners=manifest['owners'];dates=[d for d in dates if d>manifest['as_of']]
     if args.max_dates:dates=dates[:args.max_dates]
-    for day in dates:
-        begin=time.monotonic();batch=root/'batches'/day
-        if batch.exists():shutil.rmtree(batch) # unpublished staged replay only
-        (batch/'states').mkdir(parents=True)
-        if prior:
-            for p in(prior/'states').glob('*.json'):shutil.copy2(p,batch/'states'/p.name)
-        calibration=args.calibration_cache if args.calibration_cache else batch/'calibration.json'
-        def team_run(team):
-            cmd=[sys.executable,str(script),'--canonical',str(runtime),'--skill-dir',str(runtime/'monthly_reconstruction/skill'),'--team',team,'--output',str(batch/'output'),'--through',day,'--state-dir',str(batch/'states'),'--uniform-contracts','--agreements',str(agreements_input),'--contract-adjustments',str(repo/'processed/asset_history/contracts/contract_adjustments.json'),'--injuries',str(args.injuries),'--calibration-cache',str(calibration)]
-            env={**os.environ,'OPENBLAS_NUM_THREADS':'1','OMP_NUM_THREADS':'1'}
-            if prior:env['NBA_OWNER_PRIOR_BATCH']=str(prior)
-            else:env.pop('NBA_OWNER_PRIOR_BATCH',None)
-            with(batch/f'{team}.log').open('w')as log:code=subprocess.run(cmd,stdout=log,stderr=subprocess.STDOUT,env=env).returncode
-            if code:
-                tail=(batch/f'{team}.log').read_text(errors='replace').splitlines()[-15:]
-                raise RuntimeError(f'{day} {team} failed; see {batch/team}.log\n'+'\n'.join(tail))
-            for name in('monthly_position_usage.csv','monthly_adaptive_calibration.csv'):
-                path=batch/'output'/team/name
-                if not path.exists():continue
-                with path.open()as f:
-                    reader=csv.DictReader(f);fields=reader.fieldnames;records=[r for r in reader if r.get('cutoff_date',day)==day]
-                with path.open('w')as f:
-                    writer=csv.DictWriter(f,fieldnames=fields);writer.writeheader();writer.writerows(records)
-        pending=TEAMS
-        if not calibration.exists():team_run(TEAMS[0]);pending=TEAMS[1:]
-        with concurrent.futures.ThreadPoolExecutor(max_workers=args.workers)as pool:list(pool.map(team_run,pending))
-        current={};transitions=[]
-        for team in TEAMS:
-            state=json.loads((batch/'states'/f'{team}.json').read_text())
-            if state['as_of']!=day or state['model_source_hashes']!=hashes:raise ValueError('Checkpoint date/version mismatch')
-            with(batch/'output'/team/'monthly_player_values.csv').open()as f:
-                for row in csv.DictReader(f):
-                    if row['cutoff_date']!=day or row['active_asset']not in('True','true'):continue
-                    identity=str(json.loads(row['impact_identity_json']))
-                    if identity in current:raise ValueError(f'Duplicate authoritative owner {identity}')
-                    current[identity]={'team':team,'last_owned_day':day,'has_impact':bool(row.get('impact_path_knots_json'))}
-                    old=owners.get(identity)
-                    if old and old['team']!=team:transitions.append({'identity':identity,'old':old['team'],'new':team,'day':day})
-        owners.update(current)
-        manifest={'schema_version':1,'as_of':day,'model_source_hashes':hashes,'owners':owners,'transitions':transitions,'seconds':time.monotonic()-begin}
-        atomic(batch/'manifest.json',manifest);atomic(latest,{'batch':str(batch.relative_to(root))});prior=batch
-        print(json.dumps({'day':day,'seconds':manifest['seconds'],'transitions':len(transitions)}),flush=True)
+    if not dates:return prior
+    _warm_static_cache(runtime,repo,agreements_input,args.injuries)
+    import multiprocessing
+    mp_ctx=multiprocessing.get_context('fork')
+    with concurrent.futures.ProcessPoolExecutor(max_workers=args.workers,mp_context=mp_ctx)as pool:
+        for day in dates:
+            begin=time.monotonic();batch=root/'batches'/day
+            if batch.exists():shutil.rmtree(batch) # unpublished staged replay only
+            (batch/'states').mkdir(parents=True)
+            if prior:
+                for p in(prior/'states').glob('*.json'):shutil.copy2(p,batch/'states'/p.name)
+            calibration=args.calibration_cache if args.calibration_cache else batch/'calibration.json'
+            def make_task(team):
+                return (team,day,runtime,repo,batch,agreements_input,args.injuries,calibration,prior)
+            pending=TEAMS
+            if not calibration.exists():
+                pool.submit(_team_worker,make_task(TEAMS[0])).result()
+                pending=TEAMS[1:]
+            list(pool.map(_team_worker,[make_task(team)for team in pending]))
+            current={};transitions=[]
+            for team in TEAMS:
+                state=json.loads((batch/'states'/f'{team}.json').read_text())
+                if state['as_of']!=day or state['model_source_hashes']!=hashes:raise ValueError('Checkpoint date/version mismatch')
+                with(batch/'output'/team/'monthly_player_values.csv').open()as f:
+                    for row in csv.DictReader(f):
+                        if row['cutoff_date']!=day or row['active_asset']not in('True','true'):continue
+                        identity=str(json.loads(row['impact_identity_json']))
+                        if identity in current:raise ValueError(f'Duplicate authoritative owner {identity}')
+                        current[identity]={'team':team,'last_owned_day':day,'has_impact':bool(row.get('impact_path_knots_json'))}
+                        old=owners.get(identity)
+                        if old and old['team']!=team:transitions.append({'identity':identity,'old':old['team'],'new':team,'day':day})
+            owners.update(current)
+            manifest={'schema_version':1,'as_of':day,'model_source_hashes':hashes,'owners':owners,'transitions':transitions,'seconds':time.monotonic()-begin}
+            atomic(batch/'manifest.json',manifest);atomic(latest,{'batch':str(batch.relative_to(root))});prior=batch
+            print(json.dumps({'day':day,'seconds':manifest['seconds'],'transitions':len(transitions)}),flush=True)
     return prior
 
 def collect(root,output,state):

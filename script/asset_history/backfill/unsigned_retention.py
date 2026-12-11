@@ -19,11 +19,37 @@ MIN_TRAINING_SAMPLES = 100
 MIN_RETENTION_PROB = 0.05
 MAX_RETENTION_PROB = 0.95
 L2_PENALTY = 2.0
+# Expected asset value per dollar of freed cap/apron space when an unsigned
+# player departs (reflecting partial conversion into market-rate production via
+# cap space, exceptions, or trade absorption).
+UNSIGNED_REDEPLOYMENT_VALUE = 0.50
 
 # Explicit conservative prior matching empirical 2023-2026 structure for early cutoffs (<100 samples):
 # features = [total, mpg/36, max(0, age - 28), is_rfa, is_rfa * max(0, total + 1.5)]
 PRIOR_INTERCEPT = -0.85
 PRIOR_COEF = np.array([0.45, 0.35, -0.04, 1.00, 0.08], dtype=float)
+
+
+def unsigned_year_asset(production, market_cost, p_ret: float, redeployment: float = UNSIGNED_REDEPLOYMENT_VALUE):
+    """Expected asset value of a non-declined unsigned market year.
+
+    With probability p_ret the incumbent retains the player at market_cost
+    (value 1.8*production - 0.8*market_cost); with probability (1 - p_ret)
+    the player departs and the freed market_cost of apron space converts at
+    `redeployment` value per dollar.
+    """
+    return p_ret * (1.8 * production - 0.8 * market_cost) + (1.0 - p_ret) * (redeployment * market_cost)
+
+
+def unsigned_year_cost(production, market_cost, p_ret: float, redeployment: float = UNSIGNED_REDEPLOYMENT_VALUE):
+    """Equivalent contract cost keeping underlying production unscaled.
+
+    Satisfies 1.8*production - 0.8*unsigned_year_cost(...) == unsigned_year_asset(...)
+    so retention/expiration accounting stays strictly in Contract Management
+    and never contaminates Aging production forecasts.
+    """
+    asset = unsigned_year_asset(production, market_cost, p_ret, redeployment)
+    return (1.8 * production - asset) / 0.8
 
 
 def _clamp(value: float, lo: float, hi: float) -> float:

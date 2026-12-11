@@ -251,7 +251,10 @@ class PathCalibrator:
                     decline=1.8*p[:,j]-.8*c[:,j]<0
                     p[decline,j]=0;c[decline,j]=0
                     p_ret=float(row['unsigned_retention_probability'])if row.get('unsigned_retention_probability')not in(None,'')else 1.
-                    if p_ret<1.:p[:,j]*=p_ret;c[:,j]*=p_ret
+                    if p_ret<1.:
+                        from unsigned_retention import unsigned_year_cost
+                        keep=~decline
+                        c[keep,j]=unsigned_year_cost(p[keep,j],c[keep,j],p_ret)
                 else:
                     cell=cells.get(year)
                     if cell and cell.get('waiver_option_verified'):

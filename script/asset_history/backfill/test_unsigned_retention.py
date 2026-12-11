@@ -74,5 +74,22 @@ class UnsignedRetentionTest(unittest.TestCase):
             self.assertGreater(p_good_rfa, 0.68)
 
 
+    def test_unsigned_year_cost_identity_and_redeployment(self):
+        from unsigned_retention import (
+            UNSIGNED_REDEPLOYMENT_VALUE,
+            unsigned_year_asset,
+            unsigned_year_cost,
+        )
+        p, c, p_ret = 30e6, 30e6, 0.50
+        asset = unsigned_year_asset(p, c, p_ret)
+        self.assertAlmostEqual(asset, 30e6 * (0.50 + 0.50 * UNSIGNED_REDEPLOYMENT_VALUE), places=2)
+        c_eff = unsigned_year_cost(p, c, p_ret)
+        self.assertAlmostEqual(1.8 * p - 0.8 * c_eff, asset, places=2)
+        self.assertAlmostEqual(unsigned_year_cost(p, c, 1.0), c, places=2)
+        star_signed = 1.8 * 60e6 - 0.8 * 50e6
+        star_unsigned = unsigned_year_asset(60e6, 50e6, 0.85)
+        self.assertLess(star_unsigned, star_signed)
+
+
 if __name__ == '__main__':
     unittest.main()

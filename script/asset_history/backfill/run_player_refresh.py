@@ -331,7 +331,7 @@ def _install_unsigned_retention_overlay(repo,runtime):
         (
             "from expected_contracts import ExpectedContracts,minimum_salary\n",
             "from expected_contracts import ExpectedContracts,minimum_salary\n"
-            "from unsigned_retention import UnsignedRetentionModel,is_rfa_boundary as _is_rfa_boundary\n",
+            "from unsigned_retention import UnsignedRetentionModel,is_rfa_boundary as _is_rfa_boundary,unsigned_year_asset as _unsigned_year_asset\n",
         ),
         (
             "    contract_model=ExpectedContracts(src.caps)\n",
@@ -359,7 +359,8 @@ def _install_unsigned_retention_overlay(repo,runtime):
             "                    if is_unsigned and app_asset<0:\n"
             "                        app_asset=0.;app_option_production=0.;market_floor_applied=True\n"
             "                    elif is_unsigned and _unsigned_p_ret<1.:\n"
-            "                        app_asset*=_unsigned_p_ret;app_option_production*=_unsigned_p_ret\n",
+            "                        _mkt_cost=(1.8*app_option_production-app_asset)/0.8\n"
+            "                        app_asset=_unsigned_year_asset(app_option_production,_mkt_cost,_unsigned_p_ret)\n",
         ),
         (
             "                if is_unsigned and app_prior is not None and app_prior<0:\n"
@@ -367,7 +368,8 @@ def _install_unsigned_retention_overlay(repo,runtime):
             "                if is_unsigned and app_prior is not None and app_prior<0:\n"
             "                    app_prior=0.;app_prior_production=0.;prior_option_declined=True\n"
             "                elif is_unsigned and app_prior is not None and _unsigned_p_ret<1.:\n"
-            "                    app_prior*=_unsigned_p_ret;app_prior_production*=_unsigned_p_ret\n",
+            "                    _prior_mkt_cost=(1.8*app_prior_production-app_prior)/0.8\n"
+            "                    app_prior=_unsigned_year_asset(app_prior_production,_prior_mkt_cost,_unsigned_p_ret)\n",
         ),
         (
             "                        'is_unsigned_market_year':is_unsigned,'market_continuation_option_floor_applied':market_floor_applied,\n",

@@ -162,24 +162,23 @@ def player_bridge(team,ctx):
         p=[];v=[];e=[]
         cohort=int(float(a['details'].get('draft_year')or 2000));completed=int(end[:4])+(int(end[5:7])>=7)-1
         for r in annual:
-            y=int(r['season']);cell=old.get(y);cur_row=cur_pricing.get(y)
-            cur_p_ret=_row_p_ret(cur_row)if _is_unsigned_row(cur_row)else 1.
-            raw_p=(r['production']/cur_p_ret)if cur_p_ret>1e-9 else 0.
+            y=int(r['season']);production=r['production'];cell=old.get(y);cur_row=cur_pricing.get(y)
             if cell:
-                production=raw_p
                 cost=cell['amount']*CAP/cap_at(y,end)
                 if cell.get('waiver_option_verified'):
                     guarantee=cell['waiver_guaranteed_amount_asof']*CAP/cap_at(y,end)
                     if 1.8*production-.8*cost<-.8*guarantee:production=0.;cost=guarantee
             else:
-                cp=cap_at(y,end);cost=market.expected(raw_p*cp/CAP,budget_at(y,end),cp,max(0,y-cohort-1),completed)[0]*CAP/cp
-                if 1.8*raw_p-.8*cost<0:production=0.;cost=0.
+                cp=cap_at(y,end);cost=market.expected(production*cp/CAP,budget_at(y,end),cp,max(0,y-cohort-1),completed)[0]*CAP/cp
+                if 1.8*production-.8*cost<0:production=0.;cost=0.
                 else:
                     if y in prev_pricing and _is_unsigned_row(prev_pricing[y]):before_p_ret=_row_p_ret(prev_pricing[y])
                     elif prev_unsigned_p_ret is not None:before_p_ret=prev_unsigned_p_ret
-                    elif _is_unsigned_row(cur_row):before_p_ret=cur_p_ret
+                    elif _is_unsigned_row(cur_row):before_p_ret=_row_p_ret(cur_row)
                     else:before_p_ret=1.
-                    production=raw_p*before_p_ret;cost=cost*before_p_ret
+                    if before_p_ret<1.:
+                        from unsigned_retention import unsigned_year_cost
+                        cost=unsigned_year_cost(production,cost,before_p_ret)
             p.append(production);v.append(1.8*production-.8*cost);e.append(r['exposure'])
         beforeq=quote_window(p,v,e);currentq=quote_window([r['production']for r in annual],[r['asset']for r in annual],e)
         return dict(value=currentq['quote']-beforeq['quote'],production_component=currentq['production_quote']-beforeq['production_quote'],date=latest['known_from'],type=latest.get('contract_type'),player=a['name'])

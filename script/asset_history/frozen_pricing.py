@@ -71,8 +71,11 @@ def price_context(asset,exposures,market,coordinate_shift=0.):
      yos=float(r.get('forecast_yos')if r.get('forecast_yos')not in(None,'')else max(0,year-int(float(d.get('draft_year')or year))-1))
      c=market.expected(p*cap/CAP,budget,cap,yos,int(r['league_reference_year']))[0]*CAP/cap
      if 1.8*p-.8*c<0:p=c=0.
-     p_ret=float(r['unsigned_retention_probability'])if r.get('unsigned_retention_probability')not in(None,'')else 1.
-     if p_ret<1.:p*=p_ret;c*=p_ret
+     else:
+      p_ret=float(r['unsigned_retention_probability'])if r.get('unsigned_retention_probability')not in(None,'')else 1.
+      if p_ret<1.:
+       from unsigned_retention import unsigned_year_cost
+       c=unsigned_year_cost(p,c,p_ret)
     elif payload is not None and flag(r.get('waiver_option_verified')):
      g=number(r,'waiver_guaranteed_amount_asof')*CAP/cap
      if 1.8*p-.8*c<-.8*g:p=0.;c=g

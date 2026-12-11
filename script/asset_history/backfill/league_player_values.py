@@ -13,6 +13,109 @@ from model_version import METHOD
 
 TEAMS='ATL BKN BOS CHA CHI CLE DAL DEN DET GSW HOU IND LAC LAL MEM MIA MIL MIN NOP NYK OKC ORL PHI PHX POR SAC SAS TOR UTA WAS'.split()
 
+_JSON_CACHE={}
+_CSV_CACHE={}
+_BASE_SRC_CACHE={}
+_ROLE_STATIC_CACHE={}
+
+def _file_sig(path):
+    st=path.stat()
+    return (str(path.resolve()),st.st_mtime_ns,st.st_size)
+
+def _read_json_cached(path):
+    sig=_file_sig(path)
+    if sig not in _JSON_CACHE:
+        _JSON_CACHE[sig]=json.loads(path.read_text())
+    return _JSON_CACHE[sig]
+
+def _read_csv_cached(path):
+    import pandas as pd
+    sig=_file_sig(path)
+    if sig not in _CSV_CACHE:
+        _CSV_CACHE[sig]=pd.read_csv(path)
+    return _CSV_CACHE[sig]
+
+
+def _get_base_source(canonical,skill_dir,agreements,uniform_contracts):
+    import copy, functools
+    projections=canonical/'monthly_reconstruction/projections'
+    if str(projections) not in sys.path:
+        sys.path.insert(0,str(projections))
+    import integrate_monthly as model
+    if not getattr(model.key,'_lru_wrapped',False):
+        cached_key=functools.lru_cache(maxsize=65536)(model.key)
+        cached_key._lru_wrapped=True
+        model.key=cached_key
+    cache_key=(str(canonical.resolve()),str(skill_dir.resolve()),len(agreements),bool(uniform_contracts))
+    if cache_key not in _BASE_SRC_CACHE:
+        base=model.Inputs()
+        sparse=[dt for dt,rows in base.pairs.items()if len(rows)<300]
+        if sparse:raise ValueError('Incomplete league provider panels: '+', '.join(sparse))
+        all_dates={s['asof_date']for s in base.inventory}|set(base.pairs)
+        base.skill=_read_csv_cached(skill_dir/'monthly_blended_skills.csv').copy()
+        base.skill['key']=base.skill['name'].map(model.key)
+        if uniform_contracts:
+            skill_counts=base.skill.groupby('date').size().to_dict()
+            sparse_skill={dt:int(skill_counts.get(dt,0))for dt in all_dates if skill_counts.get(dt,0)<300}
+            if sparse_skill:raise ValueError('League reconstruction requires leaguewide SKILL panels: '+str(sparse_skill))
+        base.skill_by={(r.date,int(r.nba_id)):r._asdict()for r in base.skill.itertuples()}
+        summary=_read_json_cached(skill_dir/'coverage_summary.json')
+        base.skill_coverage={r['date']:r for r in summary['rows']}
+        from profile_draft import apply_profile_drafts
+        base.profile_draft_audit=apply_profile_drafts(base,agreements,model.key)
+        base._all_dates=all_dates
+        base._original_inventory=base.inventory
+        base._base_injuries=list(base.injuries)
+        base._base_schedule={k:list(v)for k,v in base.schedule.items()}
+        base._base_reg_start=dict(base.reg_start)
+        base._base_reg_end=dict(base.reg_end)
+        _BASE_SRC_CACHE[cache_key]=base
+    base=_BASE_SRC_CACHE[cache_key]
+    src=copy.copy(base)
+    src.schedule={k:list(v)for k,v in base._base_schedule.items()}
+    src.reg_start=dict(base._base_reg_start)
+    src.reg_end=dict(base._base_reg_end)
+    src.injuries=list(base._base_injuries)
+    src.impact_cache={}
+    return model,src
+
+
+def _build_role_smoother(role_smoothing,src,canonical,skill_dir,team):
+    import pandas as pd
+    key=(str(canonical.resolve()),str(skill_dir.resolve()))
+    if key not in _ROLE_STATIC_CACHE:
+        if not hasattr(src,'first_rotation'):src.first_rotation={}
+        tmpl=role_smoothing.RoleSmoother(src)
+        observations=_read_json_cached(skill_dir/'monthly_skill_observations.json')
+        obs={(r['date'],int(r['nba_id'])):r for r in observations}
+        _ROLE_STATIC_CACHE[key]={
+            'obs':obs,
+            'official':tmpl.official,
+            'official_seasons':tmpl.official_seasons,
+            'coverage':tmpl.coverage,
+            'provider_minutes':tmpl.provider_minutes,
+            'weight_model':tmpl.weight_model,
+        }
+    st=_ROLE_STATIC_CACHE[key]
+    roles=object.__new__(role_smoothing.RoleSmoother)
+    roles.src=src
+    roles.states={};roles.previous_roster=None;roles.previous_caps={};roles.previous_cutoff=None
+    roles.rows=[];roles.annual_rows=[];roles.allocations=[]
+    roles.obs=st['obs']
+    roles.official=st['official']
+    roles.official_seasons=st['official_seasons']
+    roles.coverage=st['coverage']
+    roles.provider_minutes=st['provider_minutes'] if team=='UTA' else {}
+    roles.weight_model=st['weight_model']
+    roles.rotation_minutes={(r.cutoff_date,int(r.nba_id)):float(r.projected_minutes_per_team_game) for r in src.rotations.itertuples() if pd.notna(r.nba_id)}
+    for pid,r in getattr(src,'first_rotation',{}).items():roles.rotation_minutes[('2021-12-31',pid)]=float(r['p_mp_window'])
+    anchors=_read_csv_cached(canonical/'monthly_reconstruction/league_ownership/monthly_role_anchors.csv')
+    refs=anchors[(anchors.team==team)&~anchors.player_departed]
+    roles.reference={(r.cutoff_date,int(r.nba_id)):r._asdict()for r in refs.itertuples()if pd.notna(r.nba_id)}
+    roles.reference_names={}
+    for r in refs.itertuples():roles.reference_names.setdefault(r.cutoff_date,[]).append(r._asdict())
+    return roles
+
 
 def agreements_at(agreements,name,pid,cutoff,key,cap_for_year=None):
     eligible=[a for a in agreements if a['known_from']<=cutoff]
@@ -98,8 +201,9 @@ def agreements_at(agreements,name,pid,cutoff,key,cap_for_year=None):
     return list(cells.values()),a.get('schedule_complete',False) and not unannounced_max,a
 
 
-def team_inventory(source,team,agreements,dates,key,cap_for_year=None):
+def team_inventory(source,team,agreements,dates,key,cap_for_year=None,first_date=None):
     inventories=[];coverage=[]
+    min_date=first_date if first_date is not None else (min(dates) if dates else '')
     for snap in source:
         cutoff=snap['cutoff_date']
         if cutoff not in dates:continue
@@ -115,7 +219,7 @@ def team_inventory(source,team,agreements,dates,key,cap_for_year=None):
             kind='unsigned_draft_right' if r.get('draft_rights') else 'two_way' if r.get('two_way') else 'roster_contract'
             if kind!='unsigned_draft_right' and not complete:missing.append(n)
             assets.append({'player_name':n,'nba_id':pid,'asset_type':kind,'acquired_date':min(r['known_from'],cutoff),
-                           'acquisition_event':'Initial inventory' if cutoff==min(dates) else 'Dated league transaction replay',
+                           'acquisition_event':'Initial inventory' if cutoff==min_date else 'Dated league transaction replay',
                            'contract_schedule':schedule,'source':r.get('source','Dated RealGM league register'),
                            'contract_schedule_complete':complete,'contract_agreement':agreement})
         inventories.append({'asof_date':cutoff,'roster_and_rights':assets})
@@ -123,35 +227,24 @@ def team_inventory(source,team,agreements,dates,key,cap_for_year=None):
     return sorted(inventories,key=lambda r:r['asof_date']),coverage
 
 
-def make_source(canonical,skill_dir,team,agreements,uniform_contracts=False):
-    projections=canonical/'monthly_reconstruction/projections'
-    sys.path.insert(0,str(projections))
+def make_source(canonical,skill_dir,team,agreements,uniform_contracts=False,after_date=None,through_date=None):
     import pandas as pd
-    import integrate_monthly as model
-    src=model.Inputs()
+    model,src=_get_base_source(canonical,skill_dir,agreements,uniform_contracts)
     src.shared_native_team=team
-    sparse=[dt for dt,rows in src.pairs.items()if len(rows)<300]
-    if sparse:raise ValueError('Incomplete league provider panels: '+', '.join(sparse))
-    dates={s['asof_date']for s in src.inventory}|set(src.pairs)
-    roster=json.loads((canonical/'monthly_reconstruction/league_ownership/monthly_league_rosters.json').read_text())
-    original_inventory=src.inventory
-    src.inventory,coverage=team_inventory(roster,team,agreements,dates,model.key,lambda yy,dt:src.cap_scenario(int(dt[:4])+(int(dt[5:7])>=7),yy,date.fromisoformat(dt))[0])
+    all_dates=src._all_dates
+    first_date=min(all_dates)
+    dates=set(all_dates)
+    if after_date:dates={d for d in dates if d>after_date}
+    if through_date:dates={d for d in dates if d<=through_date}
+    roster=_read_json_cached(canonical/'monthly_reconstruction/league_ownership/monthly_league_rosters.json')
+    original_inventory=src._original_inventory
+    src.inventory,coverage=team_inventory(roster,team,agreements,dates,model.key,lambda yy,dt:src.cap_scenario(int(dt[:4])+(int(dt[5:7])>=7),yy,date.fromisoformat(dt))[0],first_date=first_date)
     if team=='UTA' and not uniform_contracts:
         original_dates={s['asof_date']for s in original_inventory}
-        src.inventory=original_inventory+[s for s in src.inventory if s['asof_date']not in original_dates]
+        src.inventory=[s for s in original_inventory if s['asof_date'] in dates]+[s for s in src.inventory if s['asof_date']not in original_dates]
         for c in coverage:
             if c['date']in original_dates:c['contracts_complete']=True;c['missing_complete_contracts']=[]
     assert len(src.inventory)==len(dates),'Missing dated team inventory'
-    src.skill=pd.read_csv(skill_dir/'monthly_blended_skills.csv');src.skill['key']=src.skill['name'].map(model.key)
-    if uniform_contracts:
-        skill_counts=src.skill.groupby('date').size().to_dict()
-        sparse_skill={dt:int(skill_counts.get(dt,0))for dt in dates if skill_counts.get(dt,0)<300}
-        if sparse_skill:raise ValueError('League reconstruction requires leaguewide SKILL panels: '+str(sparse_skill))
-    src.skill_by={(r.date,int(r.nba_id)):r._asdict()for r in src.skill.itertuples()}
-    summary=json.loads((skill_dir/'coverage_summary.json').read_text())
-    src.skill_coverage={r['date']:r for r in summary['rows']}
-    from profile_draft import apply_profile_drafts
-    src.profile_draft_audit=apply_profile_drafts(src,agreements,model.key)
     for snapshot in src.inventory:
         cutoff=snapshot['asof_date'];year=int(cutoff[:4])+(int(cutoff[5:7])>=7)
         paired=src.pairs[cutoff]
@@ -169,17 +262,17 @@ def make_source(canonical,skill_dir,team,agreements,uniform_contracts=False):
                 actual_year=draft[0]if draft else int((source_row or{}).get('draft_year')or 0)
                 if actual_year<year-1:asset['asset_type']='dormant_draft_right'
     for y in range(2022,2028):
-        raw=json.loads((canonical/f'app_model/schedule_{y}.json').read_text())
+        raw=_read_json_cached(canonical/f'app_model/schedule_{y}.json')
         ds=sorted(date.fromisoformat(r['date'])for r in raw if r.get('date') and r['season_type']=='Regular Season' and team in (r['home_team'],r['away_team']))
         if team!='UTA':
             complete=canonical/f'monthly_reconstruction/pick_forecasts/raw/nba_team_game_logs_{y}.json'
             league_schedule=canonical/f'app_model/league_schedule_{y}.json'
             if not league_schedule.exists():league_schedule=Path(__file__).resolve().parents[3]/f'processed/asset_history/team_schedule_{y}.json'
             if complete.exists():
-                log=json.loads(complete.read_text())['resultSets'][0];records=[dict(zip(log['headers'],r))for r in log['rowSet']]
+                log=_read_json_cached(complete)['resultSets'][0];records=[dict(zip(log['headers'],r))for r in log['rowSet']]
                 ds=sorted(date.fromisoformat(r['GAME_DATE'][:10])for r in records if r['TEAM_ABBREVIATION']==team)
             if (not complete.exists()or len(ds)!=82)and league_schedule.exists():
-                full=json.loads(league_schedule.read_text())
+                full=_read_json_cached(league_schedule)
                 ds=sorted(date.fromisoformat(r['date'])for r in full if r.get('date') and r['season_type']=='Regular Season' and (r.get('selected_team')==team if r.get('is_placeholder')else team in (r['home_team'],r['away_team'])))
             if len(ds)!=82:raise ValueError(f'Complete league schedule unavailable for {team} {y}; Utah-opponent subset or partial current game log cannot stand in for a full team schedule')
         assert len(ds)==82,f'Incomplete {team} schedule {y}: {len(ds)} games'
@@ -209,13 +302,13 @@ def make_source(canonical,skill_dir,team,agreements,uniform_contracts=False):
             c['owned_players']=len(active);c['dormant_rights']=len(assets)-len(active)
             c['missing_complete_contracts']=[a['player_name']for a in active if a['asset_type']!='unsigned_draft_right'and not a.get('contract_schedule_complete')]
             c['contracts_complete']=not c['missing_complete_contracts']
-    first=json.loads((canonical/'monthly_reconstruction/pick_forecasts/raw/dunks_ratings_2022-01-01.json').read_text())
+    first=_read_json_cached(canonical/'monthly_reconstruction/pick_forecasts/raw/dunks_ratings_2022-01-01.json')
     baseline=next((r for r in first[1]['ratings']if r['team_alias']==team and r.get('players_window')),None)
     src.first_rotation={r['player_id']:r for r in baseline['players_window']}if baseline else {}
     if team!='UTA':
         # All-team dated anchors supply role seeds, while posterior updates
         # remain the same fixed-anchor smoother used for Utah.
-        refs=pd.read_csv(canonical/'monthly_reconstruction/league_ownership/monthly_role_anchors.csv')
+        refs=_read_csv_cached(canonical/'monthly_reconstruction/league_ownership/monthly_role_anchors.csv')
         refs=refs[(refs.team==team)&~refs.player_departed]
         src.rotations=pd.DataFrame([{'cutoff_date':r.cutoff_date,'nba_id':r.nba_id,
           'projected_minutes_per_team_game':float(r.expected_mpg),'source_day':r.cutoff_date,'is_carried':False}for r in refs.itertuples()if pd.notna(r.nba_id)])
@@ -226,11 +319,15 @@ def make_source(canonical,skill_dir,team,agreements,uniform_contracts=False):
 def run(args):
     import pandas as pd
     canonical=args.canonical.resolve();out=args.output.resolve()/args.team;out.mkdir(parents=True,exist_ok=True)
-    agreements=json.loads(args.agreements.read_text())if args.agreements and args.agreements.exists()else []
+    agreements=list(_read_json_cached(args.agreements))if args.agreements and args.agreements.exists()else []
     if args.contract_adjustments:
-        adjustments=json.loads(args.contract_adjustments.read_text())
+        adjustments=_read_json_cached(args.contract_adjustments)
         agreements += [{**r,'adjustment_only':True,'salaries':[]}for r in adjustments]
-    model,src,coverage=make_source(canonical,args.skill_dir,args.team,agreements,getattr(args,'uniform_contracts',False))
+    from live_runtime import load_state,restore_roles,persistent_calibration,save_state,install_clocks,restore_impact
+    state_file=args.state_dir/f'{args.team}.json'if args.state_dir else None
+    state=load_state(state_file,canonical)
+    model,src,coverage=make_source(canonical,args.skill_dir,args.team,agreements,getattr(args,'uniform_contracts',False),
+        after_date=state['as_of']if state else None,through_date=args.through)
     src.use_verified_waiver_options=getattr(args,'uniform_contracts',False)
     if args.through:
         src.inventory=[s for s in src.inventory if s['asof_date']<=args.through]
@@ -238,7 +335,7 @@ def run(args):
         if not src.inventory:raise ValueError('No snapshots at or before requested cutoff')
     major_injury_corpus_review=False
     if args.injuries:
-        extra=json.loads(args.injuries.read_text());extra=extra.get('records',[])if isinstance(extra,dict)else extra
+        extra=_read_json_cached(args.injuries);extra=extra.get('records',[])if isinstance(extra,dict)else extra
         major_injury_corpus_review=bool(extra)and all(r.get('known_from')and r.get('source')and r.get('affected_season')for r in extra)
         old={(r['player_name'],r['known_from'],r['affected_season']):r for r in src.injuries}
         old.update({(r['player_name'],r['known_from'],r['affected_season']):r for r in extra});src.injuries=list(old.values())
@@ -256,9 +353,9 @@ def run(args):
         src.injury=conservative_injury
     current_injury_file=canonical/'monthly_reconstruction/injuries/current_availability.json'
     if current_injury_file.exists():
-        current_injuries=json.loads(current_injury_file.read_text());injury_date=current_injuries['date']
+        current_injuries=_read_json_cached(current_injury_file);injury_date=current_injuries['date']
         history_file=current_injury_file.with_name('daily_availability_history.json')
-        panels=json.loads(history_file.read_text())if history_file.exists()else[]
+        panels=_read_json_cached(history_file)if history_file.exists()else[]
         panels=[p for p in panels if p['date']!=injury_date]+[current_injuries]
         availability={(p['date'],r['player_nba_id']):r for p in panels for r in p['records']}
         src.injuries += [r for r in availability.values()if r['availability']<1]
@@ -270,9 +367,6 @@ def run(args):
             return historical_injury(pid,k,cutoff,season,future_game_dates,current_games)
         src.injury=current_injury
     import role_smoothing
-    from live_runtime import load_state,restore_roles,persistent_calibration,save_state,install_clocks,restore_impact
-    state_file=args.state_dir/f'{args.team}.json'if args.state_dir else None
-    state=load_state(state_file,canonical)
     restore_impact(src,state)
     from owner_runtime import install as install_owner_runtime
     install_owner_runtime(src,canonical,args.team)
@@ -285,21 +379,11 @@ def run(args):
     restore_clock=install_clocks(model,role_smoothing,src,canonical,args.team)
     from endpoint_role_overlay import install as install_endpoint_role_overlay
     restore_endpoint_overlay=install_endpoint_role_overlay(role_smoothing)
-    roles=role_smoothing.RoleSmoother(src)
+    roles=_build_role_smoother(role_smoothing,src,canonical,args.skill_dir,args.team)
     from future_minutes import FORECAST_FILE
     future_minutes_file=canonical/FORECAST_FILE
     if future_minutes_file.exists():
-        roles.direct_future_minutes=json.loads(future_minutes_file.read_text())
-    observations=json.loads((args.skill_dir/'monthly_skill_observations.json').read_text())
-    roles.obs={(r['date'],int(r['nba_id'])):r for r in observations}
-    anchors=pd.read_csv(canonical/'monthly_reconstruction/league_ownership/monthly_role_anchors.csv')
-    refs=anchors[(anchors.team==args.team)&~anchors.player_departed]
-    roles.reference={(r.cutoff_date,int(r.nba_id)):r._asdict()for r in refs.itertuples()if pd.notna(r.nba_id)}
-    roles.reference_names={}
-    for r in refs.itertuples():roles.reference_names.setdefault(r.cutoff_date,[]).append(r._asdict())
-    # The original smoother reads preserved pre-smoothing diagnostics from the
-    # canonical package, then all per-team data are replaced here.
-    if args.team!='UTA':roles.provider_minutes={}
+        roles.direct_future_minutes=_read_json_cached(future_minutes_file)
     if state:restore_roles(roles,state)
     for snapshot in src.inventory:
         dt=snapshot['asof_date'];year=int(dt[:4])+(int(dt[5:7])>=7)
