@@ -73,6 +73,9 @@ def _fit_l2_logistic(X: np.ndarray, y: np.ndarray, l2: float = L2_PENALTY, max_i
     return float(beta[0]), beta[1:].copy()
 
 
+PRECOMPUTED_FILE = 'unsigned_retention_model.json'
+
+
 class UnsignedRetentionModel:
     """Point-in-time incumbent retention probability model for unsigned market years."""
 
@@ -81,6 +84,22 @@ class UnsignedRetentionModel:
         self.agreements = agreements or []
         self._cache: dict[int, tuple[float, np.ndarray, str, int]] = {}
         self._rows_by_outcome_year: dict[int, list[tuple[np.ndarray, float]]] | None = None
+        self._load_precomputed()
+
+    def _load_precomputed(self) -> None:
+        if self.runtime_root is None:
+            return
+        path = self.runtime_root / PRECOMPUTED_FILE
+        if not path.is_file():
+            return
+        payload = json.loads(path.read_text())
+        for yr_str, entry in (payload.get('models') or {}).items():
+            self._cache[int(yr_str)] = (
+                float(entry['intercept']),
+                np.asarray(entry['coef'], dtype=float),
+                str(entry['method']),
+                int(entry['samples']),
+            )
 
     def _build_observations(self) -> dict[int, list[tuple[np.ndarray, float]]]:
         if self._rows_by_outcome_year is not None:
@@ -184,3 +203,25 @@ class UnsignedRetentionModel:
         if not math.isfinite(prob):
             prob = 0.5
         return _clamp(prob, MIN_RETENTION_PROB, MAX_RETENTION_PROB)
+
+
+def train_and_save(runtime_root: Path, agreements: list[dict], first_year: int = 2016, last_year: int = 2030) -> Path:
+    """Pre-fit as-of retention models for all completed years and write a compact JSON cache."""
+    runtime_root = Path(runtime_root)
+    target = runtime_root / PRECOMPUTED_FILE
+    if target.exists():
+        target.unlink()
+    model = UnsignedRetentionModel(runtime_root, agreements)
+    models = {}
+    for yr in range(first_year, last_year + 1):
+        intercept, coef, method, samples = model.fit_asof(yr)
+        models[str(yr)] = {
+            'intercept': intercept,
+            'coef': [float(v) for v in coef],
+            'method': method,
+            'samples': samples,
+        }
+    tmp = target.with_suffix('.tmp')
+    tmp.write_text(json.dumps({'schema_version': 1, 'models': models}, separators=(',', ':'), allow_nan=False))
+    tmp.replace(target)
+    return target

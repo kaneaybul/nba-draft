@@ -458,6 +458,13 @@ def run(args):
     injury_history(runtime,state,repo/'processed/asset_history/injuries/major_injury_additions.json',injuries)
     from future_minutes import train as train_future_minutes
     train_future_minutes(runtime,repo,output)
+    from unsigned_retention import train_and_save as train_unsigned_retention
+    agreements_path=contracts/'contract_agreements.json'
+    if not agreements_path.exists() and agreements_path.with_suffix('.json.gz').exists():
+        import gzip as _gzip
+        agreements_path.write_bytes(_gzip.decompress(agreements_path.with_suffix('.json.gz').read_bytes()))
+    if agreements_path.exists():
+        train_unsigned_retention(runtime,json.loads(agreements_path.read_text()))
     calibration=output/f'calibration_{args.as_of}.json'
     script=Path(__file__).with_name('league_player_values.py')
     def compute(team):
@@ -491,7 +498,7 @@ def run(args):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('--repo',type=Path,required=True);p.add_argument('--runtime-dir',type=Path,required=True);p.add_argument('--output',type=Path,required=True);p.add_argument('--state-dir',type=Path,required=True);p.add_argument('--as-of',required=True)
-    p.add_argument('--workers',type=int,default=3);p.add_argument('--reseed',action='store_true');p.add_argument('--prepared-runtime',action='store_true');p.add_argument('--roster-html',type=Path);p.add_argument('--skip-contract-refresh',action='store_true');p.add_argument('--use-published-inputs',action='store_true')
+    p.add_argument('--workers',type=int,default=max(3,min(4,os.cpu_count()or 3)));p.add_argument('--reseed',action='store_true');p.add_argument('--prepared-runtime',action='store_true');p.add_argument('--roster-html',type=Path);p.add_argument('--skip-contract-refresh',action='store_true');p.add_argument('--use-published-inputs',action='store_true')
     a=p.parse_args();print(json.dumps(run(a)))
 
 

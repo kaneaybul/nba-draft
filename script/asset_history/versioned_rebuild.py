@@ -75,7 +75,8 @@ def reprice_historical_picks(repo,model,dates,draws=10000,runtime=None):
         value['assumptions'].append('Reconstructed career-path pick prices use the fixed current endpoint-trained model and the last archived strength/standings forecast dated '+source+'; legal rights are dated '+day+'.')
         print('Repriced historical picks: '+day,flush=True)
         return day,value
-    with ThreadPoolExecutor(max_workers=3)as pool:return dict(pool.map(one,dates))
+    import os
+    with ThreadPoolExecutor(max_workers=max(3,min(4,os.cpu_count()or 3)))as pool:return dict(pool.map(one,dates))
 
 
 

@@ -149,8 +149,9 @@ python3 script/asset_history/materialize.py --repo "$repo"
 if [[ "$contracts_refreshed" -eq 1 ]]; then
   python3 script/frontend/prepare_shared_minutes_config.py --repo "$repo" --work-dir "$work/shared-minutes"
   source "$work/shared-minutes/env.sh"
-  if ! python3 script/asset_history/refresh.py --repo "$repo" --work-dir "$work/asset-history" --skip-contract-refresh > "$work/asset_refresh.log" 2>&1; then
-    cat "$work/asset_refresh.log" >&2
+  refresh_rc=0
+  python3 -u script/asset_history/refresh.py --repo "$repo" --work-dir "$work/asset-history" --skip-contract-refresh 2>&1 | tee "$work/asset_refresh.log" || refresh_rc="${PIPESTATUS[0]}"
+  if [[ "$refresh_rc" -ne 0 ]]; then
     echo "::warning::Asset history refresh paused for review; retaining last validated asset-history snapshot."
     git checkout -- frontend/public/data/asset_history/ processed/asset_history/picks/trained_pick_model.json 2>/dev/null || true
     rm -f frontend/public/data/asset_history/v16/teams/*.json frontend/public/data/asset_history/v21/teams/*.json
@@ -163,7 +164,6 @@ with open(sys.argv[2], 'a', encoding='utf-8') as f:
     f.write(json.dumps({'stage': 'asset_history_refresh', 'error': summary}) + '\n')
 PY
   else
-    cat "$work/asset_refresh.log"
     python3 script/frontend/build_shared_contracts.py --repo "$repo"
     sha256sum --check "$work/signed-book.sha256"
     python3 script/frontend/build_asset_value_data.py --repo "$repo"

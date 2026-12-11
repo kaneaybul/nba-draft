@@ -282,7 +282,8 @@ def assemble(ctx,players,pick_rows,lotteries):
             result[team]['trade_waivers'] = waivers
     return result
 
-def run(repo,runtime,workers=3):
+def run(repo,runtime,workers=None):
+    if workers is None:workers=max(3,min(4,os.cpu_count()or 3))
     ctx=context(repo,runtime);print('Loaded canonical histories and source evidence for 30 teams',flush=True)
     players={t:player_bridge(t,ctx)for t in ctx['teams']};corrections=correct_transfers(players,ctx);print('Player intervals reconciled; trade conservation passed',flush=True)
     picks.setup(ctx,repo);cache=repo/'processed/asset_history/attribution_cache';cache.mkdir(exist_ok=True,parents=True);rows=[];pending=[]

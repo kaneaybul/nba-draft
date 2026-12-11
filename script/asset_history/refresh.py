@@ -66,9 +66,13 @@ def main(args):
     if args.reseed or new_version:command.append('--reseed')
     log_path=work/'player_refresh.log'
     with log_path.open('w')as log:
-        process=subprocess.run(command,stdout=log,stderr=subprocess.STDOUT)
-    diagnostics=log_path.read_text();print(diagnostics,flush=True)
+        process=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,bufsize=1)
+        assert process.stdout is not None
+        for line in process.stdout:
+            log.write(line);sys.stdout.write(line);sys.stdout.flush()
+        process.wait()
     if process.returncode:
+        diagnostics=log_path.read_text()
         detail=next((line for line in reversed(diagnostics.splitlines())if line.strip()),'Player refresh failed')
         raise ValueError(detail)
     sys.path.insert(0,str(base/'backfill'))
