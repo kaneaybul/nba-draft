@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-11T16:37:31Z",
+  "generated_at": "2026-12-11T18:29:29Z",
   "note": "Generated from canonical processed/raw CSV outputs. Public runtime uses static_data shards.",
   "datasets": [
     {
@@ -85,7 +85,7 @@
   ],
   "static_data": {
     "schema_version": 2,
-    "generated_at": "2026-12-11T16:49:03.947Z",
+    "generated_at": "2026-12-11T20:28:14.902Z",
     "max_asset_bytes": 26214400,
     "seasons": [
       2027,
@@ -215,7 +215,7 @@
             "rows": 641,
             "file": "v2/impact_players/2027.json",
             "bytes": 4546020,
-            "sha256": "758bb66d44f3eabf1c53b4b2dded6fb9f2d13b36cb92adeb92703364b0be7d74"
+            "sha256": "b94a55f291dadae829293c98f7e30a4c50528e8eece2acdc6e591dc67b25286f"
           }
         ]
       },
@@ -521,7 +521,7 @@
             "rows": 1230,
             "file": "v2/team_schedules/2027.json",
             "bytes": 821832,
-            "sha256": "66af2181605e41aa4a87a143f9651eac7c3a28ca65e75db8bb5fa0e2df3ba671"
+            "sha256": "0b74d3e4425692b5dc68f5f11bbca7bd21a8e177b6f1813ffb067b565409c54e"
           }
         ]
       },
@@ -530,7 +530,7 @@
         "rows": 87,
         "file": "injury_outlook.json",
         "bytes": 76061,
-        "sha256": "f21e19278114125095e9bea0200c93906316cfd46566d4ab046ad835e9bfc3ea"
+        "sha256": "c24fdaf7adc55f748485bfb26343518a302ab72065569f484c994c319a11e13e"
       },
       "impact_player_history": {
         "strategy": "singleton",
@@ -593,14 +593,14 @@
         "rows": 532,
         "file": "offseason_truth.json",
         "bytes": 345578,
-        "sha256": "0fc02cb50759811ff32883789916501f66c5dd617843570857e97b76c5361571"
+        "sha256": "ed1bc4248df157d203b5e979390556e426ed53c675a9163a446c8b06c8eb0fe8"
       },
       "cap_tracker": {
         "strategy": "singleton",
         "rows": 150,
         "file": "cap_tracker.json",
         "bytes": 2181146,
-        "sha256": "6fc8c1312b0d883ad92f49b49c00a8dfd4b6ee877663a8836d2e705648c9b392"
+        "sha256": "e4cd1c464c20a063c176f2d76d8c130e38f2d8a2d6177cb1f2f2eb1cf38b6617"
       },
       "cap_transaction_review": {
         "strategy": "singleton",
