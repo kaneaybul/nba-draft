@@ -75,12 +75,14 @@ def main(args):
     from run_pick_refresh import run as refresh_picks
     staged_model=players/'player_state_staged/endpoint_pick_model.json'
     if not staged_model.exists():raise ValueError('Missing endpoint-trained shared pick model')
-    model=json.loads(staged_model.read_text())
+    published_pick_model=repo/'processed/asset_history/picks/trained_pick_model.json'
+    active_pick_model=staged_model if (new_version or not published_pick_model.exists()) else published_pick_model
+    model=json.loads(active_pick_model.read_text())
     if new_version and published_inputs:
         picks=reprice_historical_picks(repo,model,[asof],args.draws,runtime=runtime)[asof]
     else:
         picks = refresh_picks(repo,runtime,asof,work/'pick_candidates.json',args.draws,
-                              staged_model,use_published_inputs=published_inputs)
+                              active_pick_model,use_published_inputs=published_inputs)
     player_data=json.loads((players/'player_candidates.json').read_text())['snapshots']
     if published_inputs:
         latest={s['team']:s for s in player_data if s['date']==asof}
@@ -118,7 +120,8 @@ def main(args):
             require_uniform_minutes_policy(json.loads((out/'teams'/f'{team}.json').read_text())['snapshots'])
     # publish validates the entire batch before it touches the public inventory.
     manifest=publish(candidates,out,require_league=not new_version)
-    atomic(repo/'processed/asset_history/picks/trained_pick_model.json',json.loads(staged_model.read_text()))
+    if new_version or not published_pick_model.exists():
+        atomic(published_pick_model,json.loads(staged_model.read_text()))
     from attribution import run as publish_attribution
     publish_attribution(repo,runtime)
     compact(repo)
