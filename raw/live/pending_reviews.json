@@ -1,5 +1,5 @@
 {
-  "checked_at": "2026-12-09T15:36:30.352294+00:00",
+  "checked_at": "2026-12-11T16:49:03.767615+00:00",
   "status": "needs_review",
   "pending": [
     {
@@ -39,9 +39,85 @@
       ]
     },
     {
+      "stage": "pending_trade_review",
+      "date": "2026-12-11",
+      "team": "NOP",
+      "text": "Current ESPN roster capture moves Michael Porter Jr. from BKN to NOP on 2026-12-11.",
+      "applied_player_transfers": [
+        {
+          "player": "Michael Porter Jr.",
+          "nba_id": 1629008,
+          "to_team": "NOP"
+        }
+      ]
+    },
+    {
+      "stage": "pending_trade_review",
+      "date": "2026-12-11",
+      "team": "NOP",
+      "text": "Current ESPN roster capture moves Terance Mann from BKN to NOP on 2026-12-11.",
+      "applied_player_transfers": [
+        {
+          "player": "Terance Mann",
+          "nba_id": 1629611,
+          "to_team": "NOP"
+        }
+      ]
+    },
+    {
+      "stage": "pending_trade_review",
+      "date": "2026-12-11",
+      "team": "BKN",
+      "text": "Current ESPN roster capture moves Jordan Poole from NOP to BKN on 2026-12-11.",
+      "applied_player_transfers": [
+        {
+          "player": "Jordan Poole",
+          "nba_id": 1629673,
+          "to_team": "BKN"
+        }
+      ]
+    },
+    {
+      "stage": "pending_trade_review",
+      "date": "2026-12-11",
+      "team": "BKN",
+      "text": "Current ESPN roster capture moves Trey Murphy III from NOP to BKN on 2026-12-11.",
+      "applied_player_transfers": [
+        {
+          "player": "Trey Murphy III",
+          "nba_id": 1630530,
+          "to_team": "BKN"
+        }
+      ]
+    },
+    {
       "stage": "pending_pick_review",
       "date": "2026-12-03",
       "text": "Acquired G Dejounte Murray, a future second-round pick and a second-round pick swap from New Orleans in exchange for G Jalen Green.",
+      "reason": "Complete new trade package not independently verified; register text may omit picks"
+    },
+    {
+      "stage": "pending_pick_review",
+      "date": "2026-12-11",
+      "text": "Current ESPN roster capture moves Michael Porter Jr. from BKN to NOP on 2026-12-11.",
+      "reason": "Complete new trade package not independently verified; register text may omit picks"
+    },
+    {
+      "stage": "pending_pick_review",
+      "date": "2026-12-11",
+      "text": "Current ESPN roster capture moves Terance Mann from BKN to NOP on 2026-12-11.",
+      "reason": "Complete new trade package not independently verified; register text may omit picks"
+    },
+    {
+      "stage": "pending_pick_review",
+      "date": "2026-12-11",
+      "text": "Current ESPN roster capture moves Jordan Poole from NOP to BKN on 2026-12-11.",
+      "reason": "Complete new trade package not independently verified; register text may omit picks"
+    },
+    {
+      "stage": "pending_pick_review",
+      "date": "2026-12-11",
+      "text": "Current ESPN roster capture moves Trey Murphy III from NOP to BKN on 2026-12-11.",
       "reason": "Complete new trade package not independently verified; register text may omit picks"
     }
   ]
