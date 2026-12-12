@@ -16,7 +16,7 @@ from model_version import data_root,METHOD,ATTRIBUTION_METHOD
 import attribution_picks as picks
 
 # The change to the player baseline does not invalidate historical pick replays.
-PICK_CACHE_METHOD='age-separated-attribution-v5'
+PICK_CACHE_METHOD='age-separated-attribution-v6-continuous-pick-accrual'
 LABELS={'aging':'Aging','player':'Player Development','draft':'Draftee Development','trades':'Trades','contracts':'Contract Management','fa':'FA Signings','own_picks':'Own Pick Revaluation','acquired_picks':'Acquired Pick Revaluation','lottery':'Lottery Luck','automatic':'Automatic Pick Additions'}
 NAMES=dict(zip('ATL BKN BOS CHA CHI CLE DAL DEN DET GSW HOU IND LAC LAL MEM MIA MIL MIN NOP NYK OKC ORL PHI PHX POR SAC SAS TOR UTA WAS'.split(),['Atlanta Hawks','Brooklyn Nets','Boston Celtics','Charlotte Hornets','Chicago Bulls','Cleveland Cavaliers','Dallas Mavericks','Denver Nuggets','Detroit Pistons','Golden State Warriors','Houston Rockets','Indiana Pacers','Los Angeles Clippers','Los Angeles Lakers','Memphis Grizzlies','Miami Heat','Milwaukee Bucks','Minnesota Timberwolves','New Orleans Pelicans','New York Knicks','Oklahoma City Thunder','Orlando Magic','Philadelphia 76ers','Phoenix Suns','Portland Trail Blazers','Sacramento Kings','San Antonio Spurs','Toronto Raptors','Utah Jazz','Washington Wizards']))
 
@@ -263,7 +263,9 @@ def assemble(ctx,players,pick_rows,lotteries):
             components['lottery']['Own-origin lottery luck']+=own;components['lottery']['Acquired-origin lottery luck']+=acquired
             components['automatic']['Automatic reporting-horizon additions']+=q.get('horizon_entry',0)
             for r in pick_by_pair[pair]['contributions']:
-                if r['team']==team:contributors['own_picks'if r['category']=='own_pick_revaluation'else'acquired_picks'][r['player']]+=r['value']
+                if r['team']==team:
+                    cat={'own_pick_revaluation':'own_picks','acquired_pick_revaluation':'acquired_picks','horizon_entry':'automatic'}[r['category']]
+                    contributors[cat][r['player']]+=r['value']
             for l in lotteries:
                 if start<l['date']<=end:
                     for r in l['contributions']:

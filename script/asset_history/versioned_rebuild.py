@@ -69,9 +69,10 @@ def reprice_historical_picks(repo,model,dates,draws=10000,runtime=None):
         source=max(earlier)
         view=active_rules(baseline,actions,day,catalog)
         if not view['complete']:raise ValueError('Incomplete historical legal rights at '+day)
-        years=display_years(day,{int(y):d for y,d in orders['draft_completion_dates'].items()},announced_draft_months=orders.get('announced_draft_months'))
-        sim=simulate(day,forecasts['ratings'][source],forecasts['standings'][source],view['rules'],orders['orders'],forecasts['qualifiers'],draws,max(2033,max(years)))
-        value=value_portfolio(day,view,sim,model,years)
+        from backfill.pick_replay import display_year_weights
+        year_weights=display_year_weights(day,{int(y):d for y,d in orders['draft_completion_dates'].items()},forecasts['standings'][source],announced_draft_months=orders.get('announced_draft_months'))
+        sim=simulate(day,forecasts['ratings'][source],forecasts['standings'][source],view['rules'],orders['orders'],forecasts['qualifiers'],draws,max(2033,max(year_weights)))
+        value=value_portfolio(day,view,sim,model,sorted(year_weights),year_weights=year_weights)
         value['assumptions'].append('Reconstructed career-path pick prices use the fixed current endpoint-trained model and the last archived strength/standings forecast dated '+source+'; legal rights are dated '+day+'.')
         print('Repriced historical picks: '+day,flush=True)
         return day,value

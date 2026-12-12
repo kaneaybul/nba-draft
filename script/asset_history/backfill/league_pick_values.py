@@ -304,9 +304,14 @@ def actual_number_arrays(raw,owners,keys,forfeited_owner):
             offset+=30-removed.sum(axis=1)
     return actual,first_counts
 
-def value_portfolio(asof,view,sim,model,years,reporting_cap=None):
+def value_portfolio(asof,view,sim,model,years,reporting_cap=None,year_weights=None):
     from vector_pick_allocator import allocate_vector,OWNER_INDEX,OWNER_NAMES
     if not view['complete']:raise ValueError('Unresolved legal pick events prevent publication')
+    if year_weights is None:
+        weights={int(y):1.0 for y in years}
+    else:
+        weights={int(y):float(w) for y,w in year_weights.items() if float(w)>1e-12}
+        years=sorted(weights)
     quote=portfolio_quote(model,reporting_cap)
     short_round=bool(first_forfeited_physical(view['rules'],asof))
     rules=compile_choice_policies(prepare_rule_conditions(view['rules'])if short_round else view['rules'],Draws(sim),quote)
@@ -333,20 +338,26 @@ def value_portfolio(asof,view,sim,model,years,reporting_cap=None):
                         parts=quote.components(rnd,slot,count,year)
                         lookup[year][rnd,count,slot]=parts['quote']
                         production_lookup[year][rnd,count,slot]=parts['production_quote']
+    has_accrual=any(w<0.999999 for w in weights.values())
     for j,p in enumerate(keys):
-        if p[1]not in years:continue
-        nums=actual[:,j];values=lookup[p[1]][p[2],first_counts[p[1]],nums]
+        if p[1]not in weights:continue
+        w=weights[p[1]]
+        nums=actual[:,j];values=lookup[p[1]][p[2],first_counts[p[1]],nums]*w
         values=np.where(owners[:,j]==forfeited,0.,values);global_sum+=float(values.sum())
-        production=np.where(owners[:,j]==forfeited,0.,production_lookup[p[1]][p[2],first_counts[p[1]],nums])
+        production=np.where(owners[:,j]==forfeited,0.,production_lookup[p[1]][p[2],first_counts[p[1]],nums]*w)
         production_sums=np.bincount(owners[:,j],weights=production,minlength=len(OWNER_NAMES))
         counts=np.bincount(owners[:,j],minlength=len(OWNER_NAMES));sums=np.bincount(owners[:,j],weights=values,minlength=len(OWNER_NAMES));slots=np.bincount(owners[:,j],weights=nums,minlength=len(OWNER_NAMES))
         for k in np.flatnonzero(counts[:30]):
             owner=OWNER_NAMES[k];chance=counts[k]/n;mean=slots[k]/counts[k]
-            by_team[owner].append(dict(id=f'pick:{p[0]}:{p[1]}:{p[2]}',kind='pick',name=f'{p[1]} {p[0]} round{p[2]}'+(' · conditional entitlement'if chance<.999999 else''),value=float(sums[k]/n),
+            suffix=(' · conditional entitlement'if chance<.999999 else'')+(' · season accrual'if w<.999999 else'')
+            accrual_note=(f'{w:.1%} season accrual; 'if w<.999999 else'')
+            details={'endpoint_production':float(production_sums[k]/n),'contract_adjustment':float((sums[k]-production_sums[k])/n),'stock_policy':model.get('stock_policy','legacy')}
+            if w<.999999:details['accrual_weight']=float(w)
+            by_team[owner].append(dict(id=f'pick:{p[0]}:{p[1]}:{p[2]}',kind='pick',name=f'{p[1]} {p[0]} round{p[2]}'+suffix,value=float(sums[k]/n),
                 source='Dated reviewed trade/penalty rules; official NBA draft orders; joint forecast outcomes; trained production/rookie-cost model',
-                note=f'{chance:.1%} holding probability; mean selection {mean:.1f} conditional on holding. Protections and swaps share the same simulated outcomes.',
+                note=f'{accrual_note}{chance:.1%} holding probability; mean selection {mean:.1f} conditional on holding. Protections and swaps share the same simulated outcomes.',
                 physical_origin=p[0],draft_year=p[1],round=p[2],holding_probability=float(chance),expected_selection_if_held=float(mean),
-                details={'endpoint_production':float(production_sums[k]/n),'contract_adjustment':float((sums[k]-production_sums[k])/n),'stock_policy':model.get('stock_policy','legacy')}))
+                details=details))
     generic=np.array([quote(2,s)for s in range(31,61)]);claims=False;index={p:j for j,p in enumerate(keys)}
     for c in view.get('economic_claims',[]):
         pred=c['predicate'];interval=pred.get('slot_range',pred.get('range'));nums=actual[:,index[tuple(pred['pick'])]]
@@ -360,6 +371,7 @@ def value_portfolio(asof,view,sim,model,years,reporting_cap=None):
     total=sum(a['value']for assets in by_team.values()for a in assets)
     if not math.isclose(total,global_sum/n,abs_tol=.01):raise AssertionError('League pick EV conservation failed')
     assumptions=sim['assumptions']+valuation_assumptions(view,years)+(['Hart fallback: four generic seconds; exact physical terms were not public.']if claims else[])
+    if has_accrual:assumptions.append('Next incoming 8th-year draft class accrues continuously with mean team games played (gp/82) to align horizon additions with the regular-season aging clock.')
     if short_round:assumptions.append('Top-N second-round protections use actual overall numbers, including a second-round selection atNo.30 after a first-round forfeiture.')
     return dict(date=asof,teams=by_team,total=total,draws=n,assumptions=assumptions,complete=True)
 

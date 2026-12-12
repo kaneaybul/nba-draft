@@ -18,6 +18,98 @@
         {"origin_team": "MIN", "draft_year": 2030, "round": 2, "from_team": "OKC", "to_team": "SAC", "unprotected": true}
       ],
       "note": "RealGM's player transaction describes only a trade exception. Both team announcements identify the two picks; Sacramento explicitly states both are unprotected. Match the dated player route, not an unstable source event ID."
+    },
+    {
+      "id": "NBA_2026_12_03_MURRAY_GREEN",
+      "date": "2026-12-03",
+      "players": ["Dejounte Murray", "Jalen Green"],
+      "player_destinations": {
+        "Dejounte Murray": "PHX",
+        "Jalen Green": "NOP"
+      },
+      "team_names": ["Phoenix Suns", "New Orleans Pelicans"],
+      "pick_terms_complete": true,
+      "sources": [
+        "https://apnews.com/article/pelicans-suns-trade-c05c7fb0e3ce7a51943faa415cca6c9f",
+        "https://www.nbcsports.com/nba/news/2026-27-nba-news-injury-updates-dec-7-dejounte-murray-traded-coach-doug-christie-fired"
+      ],
+      "pick_transfers": [
+        {"origin_team": "NOP", "draft_year": 2033, "round": 2, "from_team": "NOP", "to_team": "PHX", "unprotected": true}
+      ],
+      "legal_rules": [
+        {
+          "rule_id": "REV_2026_12_03_PHX_NOP_2032_SRP_SWAP",
+          "kind": "selected_swap",
+          "left_select": {
+            "held": {
+              "picks": [["PHX", 2032, 2], ["HOU", 2032, 2]],
+              "owner": "PHX",
+              "index": 0,
+              "count_range": [1, 1]
+            }
+          },
+          "right_select": {
+            "held": {
+              "picks": [["NOP", 2032, 2], ["MEM", 2032, 2], ["PHI", 2032, 2], ["UTA", 2032, 2], ["WAS", 2032, 2]],
+              "owner": "NOP",
+              "index": 0,
+              "count_range": [1, 1]
+            }
+          },
+          "left_owner": "PHX",
+          "right_owner": "NOP"
+        }
+      ],
+      "note": "Phoenix acquires Dejounte Murray, New Orleans' unprotected 2033 second-round pick, and the right to swap 2032 second-round picks with New Orleans in exchange for Jalen Green and $3M cash."
+    },
+    {
+      "id": "NBA_2026_12_11_MPJ_MURPHY",
+      "date": "2026-12-11",
+      "players": ["Michael Porter Jr.", "Terance Mann", "Trey Murphy III", "Jordan Poole"],
+      "player_destinations": {
+        "Michael Porter Jr.": "NOP",
+        "Terance Mann": "NOP",
+        "Trey Murphy III": "BKN",
+        "Jordan Poole": "BKN"
+      },
+      "team_names": ["Brooklyn Nets", "New Orleans Pelicans"],
+      "pick_terms_complete": true,
+      "sources": [
+        "https://www.hoopsrumors.com/2026/12/nets-trading-mpj-mann-draft-capital-to-pelicans-for-murphy-poole.html",
+        "https://www.hoopsrumors.com/2026/12/more-notes-on-pelicans-nets-trade-2.html"
+      ],
+      "pick_transfers": [
+        {"origin_team": "BKN", "draft_year": 2028, "round": 2, "from_team": "BKN", "to_team": "NOP", "unprotected": true}
+      ],
+      "legal_rules": [
+        {
+          "rule_id": "REV_2026_12_11_BKN_NOP_2027_NYK_FRP",
+          "kind": "protected_chain",
+          "from_team": "BKN",
+          "to_team": "NOP",
+          "branches": [
+            {"pick": ["NYK", 2027, 1], "protected_ranges": [[1, 16]]}
+          ],
+          "fallback_picks": [["MEM", 2029, 2], ["BKN", 2031, 2]]
+        },
+        {
+          "rule_id": "REV_2026_12_11_BKN_NOP_2029_LEAST_FRP",
+          "kind": "entitlement_transfer",
+          "picks": [["DAL", 2029, 1], ["PHX", 2029, 1], ["HOU", 2029, 1]],
+          "from_team": "BKN",
+          "to_team": "NOP",
+          "count_range": [1, 1]
+        },
+        {
+          "rule_id": "REV_2026_12_11_BKN_NOP_2027_LAL_SRP",
+          "kind": "entitlement_transfer",
+          "picks": [["LAL", 2027, 2]],
+          "from_team": "BKN",
+          "to_team": "NOP",
+          "count_range": [0, 1]
+        }
+      ],
+      "note": "Brooklyn sends Michael Porter Jr., Terance Mann, NYK's 2027 1st (top-16 protected; if not conveyed, converts to 2029 MEM 2nd and 2031 BKN 2nd), the least favorable of DAL/PHX/HOU 2029 1sts, 2027 LAL 2nd (held conditionally via prior LAL/UTA/MEM 2027 1st protection), and 2028 BKN 2nd to New Orleans for Trey Murphy III and Jordan Poole."
     }
   ]
 }

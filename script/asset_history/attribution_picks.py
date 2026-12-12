@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 sys.path.insert(0,str(Path(__file__).resolve().parent/'backfill'))
 from league_pick_values import simulate,value_portfolio
-from pick_replay import active_rules,load_actions,display_years
+from pick_replay import active_rules,load_actions,display_years,display_year_weights
 
 CTX=None
 
@@ -57,8 +57,39 @@ def view(day):
 def years(day):
     c=CTX;return display_years(day,c['orders']['draft_completion_dates'],announced_draft_months=c['orders'].get('announced_draft_months'))
 
+def year_weights(day):
+    c=CTX;ys=years(day);weights={y:1.0 for y in ys}
+    standings=c.get('inputs',{}).get('standings',{})
+    earlier=[t for t in standings if t<=day]
+    if earlier and standings[max(earlier)]:
+        gps=[int(r.get('gp',0)) for r in standings[max(earlier)].values()]
+        if gps:
+            accrual=min(1.0,max(0.0,(sum(gps)/len(gps))/82.0))
+            if accrual>1e-9:weights[max(ys)+1]=accrual
+    return weights
+
+def _scale_portfolio(teams_dict,weights,include_claims=True):
+    out={}
+    for team,assets in teams_dict.items():
+        rows=[]
+        for a in assets:
+            yr=a.get('draft_year')
+            if yr is None:
+                if include_claims:rows.append(a)
+                continue
+            w=float(weights.get(int(yr),0.0))
+            if w<=1e-12:continue
+            if abs(w-1.0)<1e-12:
+                rows.append(a)
+            else:
+                rows.append(dict(a,value=a['value']*w))
+        out[team]=rows
+    return out
+
 def interval(pair):
-    c=CTX;start,end=pair;oldv,newv=view(start),view(end);oldys,newys=set(years(start)),set(years(end));union=oldys|newys
+    c=CTX;start,end=pair;oldv,newv=view(start),view(end)
+    old_w,new_w=year_weights(start),year_weights(end)
+    union=sorted(set(old_w)|set(new_w))
     source=max(t for t in c['inputs']['ratings']if t<=end)
     sim=simulate(end,c['inputs']['ratings'][source],c['inputs']['standings'][source],newv['rules'],c['orders']['orders'],c['inputs']['qualifiers'],10000,max(2033,max(union)))
     cache={}
@@ -68,9 +99,17 @@ def interval(pair):
         if key not in cache:cache[key]=value_portfolio(end,v,sim,c['model'],sorted(ys))['teams']
         return cache[key]
     def totals(p):return {t:sum(a['value']for a in p[t])for t in c['teams']}
-    oldrepr=price(oldv,oldys);horizon=totals(price(oldv,newys-oldys));before_assets=price(oldv,union);before=totals(before_assets);out={};legal=[];contributions=[]
+    old_full=price(oldv,union)
+    oldrepr=_scale_portfolio(old_full,old_w)
+    horizon_w={y:new_w.get(y,0.0)-old_w.get(y,0.0)for y in union if new_w.get(y,0.0)>old_w.get(y,0.0)+1e-12}
+    horizon_assets=_scale_portfolio(old_full,horizon_w,include_claims=False)
+    horizon=totals(horizon_assets)
+    active_w={y:max(old_w.get(y,0.0),new_w.get(y,0.0))for y in union}
+    before_assets=_scale_portfolio(old_full,active_w);before=totals(before_assets);out={};legal=[];contributions=[]
     for team in c['teams']:
         old={a['id']:a for a in c['histories'][team][start]['assets']if a['kind']=='pick'};new={a['id']:a for a in oldrepr[team]};changes=Counter(horizon_entry=horizon[team])
+        for a in horizon_assets[team]:
+            if abs(a['value'])>.000001:contributions.append(dict(team=team,asset_id=a['id'],player=a['name'],category='horizon_entry',value=a['value']))
         for aid in old.keys()|new.keys():
             asset=new.get(aid,old.get(aid));delta=new.get(aid,{}).get('value',0)-old.get(aid,{}).get('value',0)
             category='own_pick_revaluation'if asset.get('physical_origin')==team else'acquired_pick_revaluation'
@@ -82,7 +121,7 @@ def interval(pair):
     for day in dates:
         v=view(day)
         if v['rules']==prior['rules']and v.get('economic_claims')==prior.get('economic_claims'):continue
-        after_assets=price(v,union);after=totals(after_assets)
+        after_assets=_scale_portfolio(price(v,union),active_w);after=totals(after_assets)
         for team in c['teams']:
             if team in c['trade_dates'][day]:
                 delta=after[team]-before[team]
@@ -98,7 +137,9 @@ def interval(pair):
                     out[team][category]+=delta
                     if abs(delta)>.000001:legal.append(dict(date=day,team=team,category=category,value=delta))
         before_assets=after_assets;before=after;prior=v
-    retired=price(newv,oldys-newys);retired_totals=totals(retired);cur=totals(price(newv,newys));errors={}
+    retired_w={y:old_w.get(y,0.0)-new_w.get(y,0.0)for y in union if old_w.get(y,0.0)>new_w.get(y,0.0)+1e-12}
+    retired=_scale_portfolio(price(newv,sorted(retired_w)),retired_w,include_claims=False);retired_totals=totals(retired)
+    cur=totals(_scale_portfolio(price(newv,sorted(new_w)),new_w));errors={}
     for team in c['teams']:
         out[team]['draft_pick_retirement']=-retired_totals[team]
         old=sum(a['value']for a in c['histories'][team][start]['assets']if a['kind']=='pick');published=sum(a['value']for a in c['histories'][team][end]['assets']if a['kind']=='pick')
@@ -113,7 +154,7 @@ def lottery(row):
     standing=c['inputs']['standings'][cutoff]
     if not all(int(r['gp'])==82 for r in standing.values()):raise ValueError('Lottery luck requires final pre-draw records')
     tie=max((r for r in c['orders']['orders']if int(r['year'])==y and r['kind']=='tiebreaks'and r['known_from']<=pre),key=lambda r:r['known_from'])
-    draws=20000;sim=simulate(pre,c['inputs']['ratings'][cutoff],standing,v['rules'],c['orders']['orders'],c['inputs']['qualifiers'],draws,2033)
+    draws=20000;pre_w=year_weights(pre);sim=simulate(pre,c['inputs']['ratings'][cutoff],standing,v['rules'],c['orders']['orders'],c['inputs']['qualifiers'],draws,max(2033,max(pre_w)))
     idx=sim['index'];field=sorted(tie['first'][:14],key=lambda r:r['physical_position']);columns=np.array([idx[r['origin']]for r in field]);records=np.array([int(standing[r['origin']]['wins'])for r in field]);base=np.array([140,140,140,125,105,90,75,60,45,30,20,15,10,5],float)
     weights=np.array([base[records==n].mean()for n in records]);rng=np.random.default_rng(902100+y)
     keys=-np.log(np.maximum(rng.random((draws,14)),1e-15))/weights;winners=np.argsort(keys,axis=1)[:,:4];slots=np.zeros((draws,30),dtype=np.int16);rr=np.arange(draws)
@@ -128,7 +169,8 @@ def lottery(row):
     post=dict(sim);post['first']=dict(sim['first']);post['first'][y]=slots.copy()
     for r in row['rows']:
         if r['round']==1:post['first'][y][:,idx[r['origin']]]=r['physical_slot']
-    before=value_portfolio(pre,v,sim,c['model'],years(pre))['teams'];after=value_portfolio(pre,v,post,c['model'],years(pre))['teams'];teams={};details=[]
+    before=_scale_portfolio(value_portfolio(pre,v,sim,c['model'],sorted(pre_w))['teams'],pre_w)
+    after=_scale_portfolio(value_portfolio(pre,v,post,c['model'],sorted(pre_w))['teams'],pre_w);teams={};details=[]
     for team in c['teams']:
         b={a['id']:a for a in before[team]};a={a['id']:a for a in after[team]};sums=Counter()
         for aid in b.keys()|a.keys():

@@ -34,3 +34,6 @@
 .ah-trade-pieces h4{margin:4px 0}
 .ah-trade-pieces li strong{white-space:nowrap}
 .ah-trade-source{display:inline-block;font-size:12px;margin-top:8px}
+.ah-stats{grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}
+.ah-ledger-heading{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding-bottom:4px;border-bottom:1px solid #53637066}
+.ah-contributor-ledger{margin-top:12px}

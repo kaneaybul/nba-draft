@@ -96,13 +96,18 @@ export function TradeBreakdown({ deals }: { deals: TradeDeal[] }) {
               const pieces = deal.pieces.filter(piece => piece.direction === direction)
                 .sort((a, b) => Number(a.value === null) - Number(b.value === null) || Math.abs(b.value ?? 0) - Math.abs(a.value ?? 0));
               if (direction === 'terms' && !pieces.length) return null;
+              const priced = pieces.filter(piece => piece.value !== null);
+              const subtotal = priced.reduce((sum, piece) => sum + (piece.value ?? 0), 0);
               return <div key={direction}>
-                <h4>{label}</h4>
+                <h4 className="ah-ledger-heading">
+                  <span>{label}</span>
+                  {priced.length > 0 && <strong className={subtotal >= 0 ? 'ah-positive' : 'ah-negative'}>{signedMoney(subtotal)}</strong>}
+                </h4>
                 {pieces.length ? <ul>{pieces.map((piece, i) => <li key={`${piece.id}-${i}`}>
                   <span title={piece.basis_date ? `Quote as of ${piece.basis_date}` : undefined}>{piece.name}
                     {piece.basis_date && piece.basis_date > deal.date && <small> · {piece.basis_date} mark</small>}
                   </span>
-                  <strong>{piece.value === null ? 'Unpriced' : signedMoney(piece.value)}</strong>
+                  <strong className={piece.value === null ? undefined : piece.value >= 0 ? 'ah-positive' : 'ah-negative'}>{piece.value === null ? 'Unpriced' : signedMoney(piece.value)}</strong>
                 </li>)}</ul> : <p className="ah-caption">No modeled assets</p>}
               </div>;
             })}
@@ -112,6 +117,23 @@ export function TradeBreakdown({ deals }: { deals: TradeDeal[] }) {
       })}
     </div>
   </>;
+}
+
+export function ContributorLedger({ rows }: { rows: { player: string; value: number }[] }) {
+  const positives = rows.filter(row => row.value > 0).sort((a, b) => b.value - a.value);
+  const negatives = rows.filter(row => row.value < 0).sort((a, b) => a.value - b.value);
+  const posSum = positives.reduce((sum, row) => sum + row.value, 0);
+  const negSum = negatives.reduce((sum, row) => sum + row.value, 0);
+  return <div className="ah-trade-pieces ah-contributor-ledger">
+    <div>
+      <h4 className="ah-ledger-heading"><span>Positive</span><strong className="ah-positive">{signedMoney(posSum)}</strong></h4>
+      {positives.length ? <ul>{positives.map(row => <li key={row.player}><span>{row.player}</span><strong className="ah-positive">{signedMoney(row.value)}</strong></li>)}</ul> : <p className="ah-caption">None</p>}
+    </div>
+    <div>
+      <h4 className="ah-ledger-heading"><span>Negative</span><strong className="ah-negative">{signedMoney(negSum)}</strong></h4>
+      {negatives.length ? <ul>{negatives.map(row => <li key={row.player}><span>{row.player}</span><strong className="ah-negative">{signedMoney(row.value)}</strong></li>)}</ul> : <p className="ah-caption">None</p>}
+    </div>
+  </div>;
 }
 
 export function Waterfall({ opening, closing, changes, analysis, active=null, onToggle }: {
@@ -168,7 +190,7 @@ export function Waterfall({ opening, closing, changes, analysis, active=null, on
           </li>
         ))}</ul>
       </>}
-      {(picked.key !== 'trades' || !analysis.tradeDeals) && !!analysis.contributors[picked.key]?.length && <><h4>Largest contributors</h4><ul>{analysis.contributors[picked.key].map(row => <li key={row.player}><span>{row.player}</span><strong>{signedMoney(row.value)}</strong></li>)}</ul></>}
+      {(picked.key !== 'trades' || !analysis.tradeDeals) && !!analysis.contributors[picked.key]?.length && <ContributorLedger rows={analysis.contributors[picked.key]}/>}
     </section>}
   </>;
 }
@@ -214,13 +236,14 @@ export function LeagueComparison({ metric: selectedMetric, onMetricChange, teams
   const extent = Math.max(1, ...comparable.map(row => Math.abs(row.value)));
   const rank = comparable.findIndex(row => row.team === selectedTeam);
   const net = comparable.reduce((sum, row) => sum + row.value, 0);
+  const avg = comparable.length ? net / comparable.length : 0;
   const label = labels[metric];
   const isChange = metric === 'change' || metric in categoryLabels;
   const format = isChange ? signedMoney : money;
   const columns: RankingMetric[] = ['total', 'change', ...accountingCategoryKeys(split,valuationMethod==='peak4-payroll-0.8-v20-sparse-direct-role-refit-20261116-evidence-v2-transient-roster'), 'players', 'picks'];
   return <section className="ah-league-panel">
     <div className="ah-chart-heading"><div><h2>Across the league</h2><p className="ah-caption">{start} → {end} · {comparable.length} teams with matching {metric in categoryLabels ? 'waterfalls, dates and cap' : 'dates and cap'}</p></div><label>Rank by<select value={metric} onChange={event => setMetric(event.target.value as RankingMetric)}>{Object.entries(labels).map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select></label></div>
-    <div className="ah-stats ah-league-stats"><div><span>{selectedTeam} rank · {label}</span><strong>{rank >= 0 ? `${rank + 1} / ${comparable.length}` : 'Unavailable'}</strong></div><div><span>League combined · {label}</span><strong className={net >= 0 ? 'ah-positive' : 'ah-negative'}>{comparable.length ? format(net) : '—'}</strong></div><div><span>Highest · {label}</span><strong>{comparable[0]?.team ?? '—'}</strong></div><div><span>Lowest · {label}</span><strong>{comparable[comparable.length - 1]?.team ?? '—'}</strong></div></div>
+    <div className="ah-stats ah-league-stats"><div><span>{selectedTeam} rank · {label}</span><strong>{rank >= 0 ? `${rank + 1} / ${comparable.length}` : 'Unavailable'}</strong></div><div><span>League average · {label}</span><strong className={avg >= 0 ? 'ah-positive' : 'ah-negative'}>{comparable.length ? format(avg) : '—'}</strong></div><div><span>League combined · {label}</span><strong className={net >= 0 ? 'ah-positive' : 'ah-negative'}>{comparable.length ? format(net) : '—'}</strong></div><div><span>Highest · {label}</span><strong>{comparable[0]?.team ?? '—'}</strong></div><div><span>Lowest · {label}</span><strong>{comparable[comparable.length - 1]?.team ?? '—'}</strong></div></div>
     {loading && <p role="status" className="ah-caption">Loading league waterfall categories…</p>}
     {!loading && !comparable.length && <p role="status">No validated league data is available for this category and period.</p>}
     <div className="ah-ranking">{comparable.map((row, index) => <button key={row.team} className={row.team === selectedTeam ? 'ah-selected-team' : ''} onClick={() => onSelect(row.team)} aria-label={`${index + 1}. ${row.team}, ${label}: ${format(row.value)}`}><span className="ah-rank">{index + 1}</span><strong>{row.team}</strong><span className="ah-rank-track"><span className={row.value >= 0 ? 'ah-bar-positive' : 'ah-bar-negative'} style={{ left: row.value >= 0 ? '50%' : `${50 - Math.abs(row.value) / extent * 50}%`, width: `${Math.abs(row.value) / extent * 50}%` }}/></span><span>{format(row.value)}</span></button>)}</div>

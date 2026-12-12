@@ -62,14 +62,15 @@ def new_pick_actions(events,catalog,asof,first_display_year,reviews=None):
                 raise ValueError('Reviewed trade package lacks complete sourced pick terms')
             seen_packages.add(package['id']);source=package['sources']
             refs=[]
-            for transfer in package['pick_transfers']:
+            for transfer in package.get('pick_transfers',[]):
                 if (transfer.get('unprotected') is not True or
                     any(transfer.get(k) not in TEAMS for k in ('origin_team','from_team','to_team')) or
                     transfer['round'] not in (1,2) or transfer['from_team']==transfer['to_team']):
                     raise ValueError('Reviewed package needs explicit unprotected transfers; complex terms require legal-rule review')
                 refs.append({**transfer,'qualifier':None})
+            legal_rules=package.get('legal_rules') or []
         else:
-            refs=extract(event)
+            refs=extract(event);legal_rules=[]
         row=dict(event_id=event['event_id'],known_from=event['date'],source=source,source_text=event['text'],references=refs)
         if package:row['reviewed_package_id']=package['id']
         # The seed is a bounded reviewed history, not evidence that a later
@@ -81,11 +82,11 @@ def new_pick_actions(events,catalog,asof,first_display_year,reviews=None):
         event_key=(event['date'],event['text'])
         if event_key in seen_events:continue
         seen_events.add(event_key);new_catalog.append(row)
-        if package and not refs:
+        if package and not refs and not legal_rules:
             if not package.get('no_pick_reason'):raise ValueError('No-pick review requires a reason')
             extra.append(dict(event_id=event['event_id'],known_from=event['date'],reviewed=True,source=source,kind='no_future_pick_effect',reason=package['no_pick_reason']))
             continue
-        simple=refs and all(r['origin_team']in TEAMS and r['from_team']in TEAMS and r['to_team']in TEAMS and not r['qualifier']for r in refs)
+        simple=(refs or legal_rules) and all(r['origin_team']in TEAMS and r['from_team']in TEAMS and r['to_team']in TEAMS and not r['qualifier']for r in refs)
         simple=simple and (package is not None or not re.search(r'protect|swap|favorable|conditional|defer|amend|return|void',event['text'],re.I))
         if not simple:
             unknown.append(row);continue
@@ -94,6 +95,11 @@ def new_pick_actions(events,catalog,asof,first_display_year,reviews=None):
                 extra.append(dict(event_id=event['event_id'],known_from=event['date'],reviewed=True,source=source,kind='no_future_pick_effect',reason='Selection already completed before the current reporting horizon; no retained future pick claim.'))
                 continue
             rule=dict(rule_id=f"AUTO_{event['event_id']}_{j}",kind='transfer',pick=[r['origin_team'],r['draft_year'],r['round']],from_team=r['from_team'],to_team=r['to_team'],known_from=event['date'],order=100000+j,reviewed=True,source=source)
+            extra.append(dict(event_id=event['event_id'],known_from=event['date'],reviewed=True,source=source,kind='add_rule',rule=rule))
+        for k,raw_rule in enumerate(legal_rules):
+            if not raw_rule.get('rule_id') or not raw_rule.get('kind'):
+                raise ValueError('Reviewed legal rule requires rule_id and kind')
+            rule=dict(raw_rule,known_from=event['date'],order=100000+len(refs)+k,reviewed=True,source=source)
             extra.append(dict(event_id=event['event_id'],known_from=event['date'],reviewed=True,source=source,kind='add_rule',rule=rule))
     return extra,new_catalog,unknown
 
@@ -129,8 +135,10 @@ def run(repo,runtime,asof,output,draws=10000,model_path=None,use_published_input
         ratings,standing=historical['ratings'][asof],historical['standings'][asof]
     else:
         ratings,standing=current_forecast(repo,asof)
-    sim=simulate(asof,ratings,standing,view['rules'],orders['orders'],historical['qualifiers'],draws,max(2033,max(years)))
-    result=value_portfolio(asof,view,sim,model,years)
+    from pick_replay import display_year_weights
+    year_weights=display_year_weights(asof,completion,standing,announced_draft_months=orders.get('announced_draft_months'))
+    sim=simulate(asof,ratings,standing,view['rules'],orders['orders'],historical['qualifiers'],draws,max(2033,max(year_weights)))
+    result=value_portfolio(asof,view,sim,model,sorted(year_weights),year_weights=year_weights)
     result['assumptions'].append('Daily team-strength forecasts extend the last reconstructed rating using changes in the app’s team projections, preserving the source basis at the October2026 transition.')
     if unknown:
         result['assumptions'].append(f'{len(unknown)} unreviewed trade pick package(s) deferred to pending_pick_review.json while retaining last validated 30-team pick ownership.')

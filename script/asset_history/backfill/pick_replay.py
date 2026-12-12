@@ -86,6 +86,24 @@ def display_years(asof,draft_completion_dates,horizon=7,announced_draft_months=N
  first=year+(asof>=draft_completion_dates[year])
  return list(range(first,first+horizon))
 
+def display_year_weights(asof,draft_completion_dates,standing=None,horizon=7,announced_draft_months=None):
+ """Map each active draft year to its accrual weight in (0, 1].
+
+ The 7 tradeable years carry weight 1.0. During an active regular season, the
+ next incoming 8th-year draft class accrues linearly with mean team games
+ played (mean_gp / 82) so automatic pick additions match the continuous aging
+ clock instead of jumping in a single June cliff.
+ """
+ years=display_years(asof,draft_completion_dates,horizon=horizon,announced_draft_months=announced_draft_months)
+ weights={y:1.0 for y in years}
+ if standing:
+  gps=[int(r.get('gp',0)) for r in standing.values()]
+  if gps:
+   accrual=min(1.0,max(0.0,(sum(gps)/len(gps))/82.0))
+   if accrual>1e-9:
+    weights[max(years)+1]=accrual
+ return weights
+
 def main():
  p=argparse.ArgumentParser();p.add_argument('--baseline',type=Path,required=True);p.add_argument('--catalog',type=Path,required=True);p.add_argument('--asof',required=True);p.add_argument('--output',type=Path,required=True);a=p.parse_args()
  actions,missing=load_actions();view=active_rules(json.loads(a.baseline.read_text()),actions,a.asof,json.loads(a.catalog.read_text()));view['missing_replay_cohorts']=missing
