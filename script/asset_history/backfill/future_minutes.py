@@ -23,38 +23,42 @@ MAX_MPG = 38.0
 MIN_COND_MPG = 5.0
 MAX_ANNUAL_MINUTES = MAX_GAMES * MAX_MPG
 
-# Monotonic constraints matching POOLED_FEATURE_NAMES:
+# Monotonic constraints matching pooled_feature_row (28 features):
 #   0:horizon (0: unconstrained so young players can ramp up)
-#   1:fut_age_over_26 (-1), 2:fut_age_over_30 (-1), 3:fut_age_under_24 (0)
-#   4:total (+1), 5:avg2_total (+1), 6:avg3_total (+1)
-#   7:mpg (+1), 8:reliable_role_mpg (+1), 9:best_hist_mpg (+1), 10:lag1_mpg (+1)
-#   11:games (+1), 12:avg2_games (+1), 13:best_hist_games (+1)
-#   14:minutes (+1), 15:avg2_minutes (+1), 16:best_hist_minutes (+1), 17:lag1_minutes (+1)
-#   18:gs_rate (+1), 19:prev_gs_rate (+1)
-#   20:yoe (0), 21:injured_starter_sig (0), 22:pos_C (0), 23:pos_G (0),
-#   24:delta_total (0), 25:role_trend (0)
+#   1:fut_age_under_25 (0), 2:fut_age_over_29 (-1), 3:fut_age_over_32 (-1), 4:fut_age_over_35 (-1)
+#   5:total (+1), 6:avg2_total (+1), 7:avg3_total (+1)
+#   8:mpg (+1), 9:role_mpg (+1), 10:best_hist_mpg (+1), 11:lag1_mpg (+1)
+#   12:games_shrunk (+1), 13:avg2_games_shrunk (+1), 14:best_hist_games (+1)
+#   15:role_minutes (+1), 16:gs_rate (+1), 17:prev_gs_rate (+1)
+#   18:yoe (0), 19:pos_C (0), 20:pos_G (0), 21:delta_total (0), 22:role_trend (0)
+#   23:vet_decay_x_low_talent (-1), 24:horizon_x_low_talent (-1),
+#   25:horizon_x_age_over_29 (-1), 26:young_x_talent (+1), 27:horizon_x_star_retention (+1)
 MONO_MINUTES = [
-    0, -1, -1, 0,
+    0, 0, -1, -1, -1,
     +1, +1, +1,
     +1, +1, +1, +1,
     +1, +1, +1,
-    +1, +1, +1, +1,
-    +1, +1,
-    0, 0, 0, 0, 0, 0,
+    +1, +1, +1,
+    0, 0, 0, 0, 0,
+    -1, -1, -1, +1, +1,
 ]
 MONO_MPG = [
-    0, -1, -1, 0,
+    0, 0, -1, -1, -1,
     +1, +1, +1,
     +1, +1, +1, +1,
     0, 0, 0,
-    0, 0, 0, 0,
-    +1, +1,
-    0, 0, 0, 0, 0, 0,
+    0, +1, +1,
+    0, 0, 0, 0, 0,
+    -1, -1, -1, +1, +1,
 ]
 
 
 def _clamp(value: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, float(value)))
+
+
+def _sigmoid_scalar(value: float) -> float:
+    return 1.0 / (1.0 + math.exp(-_clamp(value, -20.0, 20.0)))
 
 
 def load_games_started_map(bref_csv: Path) -> dict[tuple[int, str], tuple[float, float]]:
@@ -131,74 +135,77 @@ def pooled_feature_row(
     minutes = games * mpg
 
     r1 = prior_records[0] if len(prior_records) >= 1 else None
-    r2 = prior_records[1] if len(prior_records) >= 2 else None
 
     tots = [total] + [float(r['total']) for r in prior_records[:2] if r.get('total') is not None]
     avg2_total = sum(tots[:2]) / len(tots[:2])
     avg3_total = sum(tots[:3]) / len(tots[:3])
 
-    g_list = [games] + ([float(r1['games'])] if r1 is not None else [])
-    avg2_games = sum(g_list) / len(g_list)
-
-    m_list = [minutes] + ([float(r1['games']) * float(r1['mpg'])] if r1 is not None else [])
-    avg2_minutes = sum(m_list) / len(m_list)
+    prior_mpgs = [float(r['mpg']) for r in prior_records[:2] if float(r['games']) >= 15.0]
+    w_cur = min(games, 55.0)
+    if prior_mpgs:
+        role_mpg = _clamp((mpg * w_cur + (sum(prior_mpgs) / len(prior_mpgs)) * 18.0) / (w_cur + 18.0), 0.0, MAX_MPG)
+    else:
+        prior_est = _clamp(14.0 + 2.2 * total, 8.0, 26.0)
+        rel = _clamp((minutes - 250.0) / 1400.0, 0.0, 1.0)
+        role_mpg = _clamp(rel * mpg + (1.0 - rel) * prior_est, 0.0, MAX_MPG)
 
     qual_mpgs = [float(r['mpg']) for r in prior_records if float(r['games']) >= 20.0]
     if games >= 20.0:
         qual_mpgs.append(mpg)
     best_hist_mpg = max(qual_mpgs) if qual_mpgs else mpg
-    best_hist_games = max([games] + [float(r['games']) for r in prior_records])
-    best_hist_minutes = max([minutes] + [float(r['games']) * float(r['mpg']) for r in prior_records])
-
-    lag1_mpg = float(r1['mpg']) if r1 is not None else float('nan')
-    lag1_minutes = float(r1['games']) * float(r1['mpg']) if r1 is not None else float('nan')
+    lag1_mpg = float(r1['mpg']) if (r1 is not None and float(r1['games']) > 0) else role_mpg
     delta_total = total - float(r1['total']) if (r1 is not None and r1.get('total') is not None) else 0.0
     role_trend = mpg - lag1_mpg if r1 is not None else 0.0
 
-    reliability = _clamp((minutes - 300.0) / 1700.0, 0.0, 1.0)
-    prior_mpgs = [float(r['mpg']) for r in prior_records[:2] if float(r['games']) > 0]
-    if prior_mpgs:
-        role_prior = sum([mpg, *prior_mpgs]) / (1 + len(prior_mpgs))
-    else:
-        role_prior = _clamp(14.0 + 2.0 * total, 8.0, 24.0)
-    reliable_role_mpg = _clamp(reliability * mpg + (1.0 - reliability) * role_prior, 0.0, MAX_MPG)
+    # Empirical-Bayes shrunk games so a single injury-shortened starter season
+    # does not permanently depress multi-year durability projections.
+    role_g_prior = _clamp(44.0 + 0.68 * role_mpg, 44.0, 68.0)
+    prior_gs = [float(r['games']) for r in prior_records[:2] if float(r['games']) >= 10.0]
+    prior_w = 1.8 if role_mpg >= 24.0 else 1.0
+    games_shrunk = (games + sum(prior_gs) + prior_w * role_g_prior) / (1.0 + len(prior_gs) + prior_w)
+    avg2_games_shrunk = (games + (prior_gs[0] if prior_gs else role_g_prior)) / 2.0
+    best_hist_games = max([games] + [float(r['games']) for r in prior_records])
+    role_minutes = games_shrunk * role_mpg
 
     if gs_rate is None or not math.isfinite(gs_rate):
         gs_rate = 1.0 if mpg >= 28.0 else 0.0
     if prev_gs_rate is None or not math.isfinite(prev_gs_rate):
         prev_gs_rate = gs_rate
 
-    injured_starter_sig = max(0.0, MAX_GAMES - games) * max(0.0, mpg - 18.0) / 100.0
     fut_age = age + float(horizon)
     pos = str(position or '')
+    low_talent = _sigmoid_scalar(-avg2_total)
+    star_retention = _sigmoid_scalar(avg2_total - 0.5) * _sigmoid_scalar(29.0 - fut_age)
 
     return [
         float(horizon),
-        max(0.0, fut_age - 26.0),
-        max(0.0, fut_age - 30.0),
-        max(0.0, 24.0 - fut_age),
+        max(0.0, 25.0 - fut_age),
+        max(0.0, fut_age - 29.0),
+        max(0.0, fut_age - 32.0),
+        max(0.0, fut_age - 35.0),
         total,
         avg2_total,
         avg3_total,
         mpg,
-        reliable_role_mpg,
+        role_mpg,
         best_hist_mpg,
         lag1_mpg,
-        games,
-        avg2_games,
+        games_shrunk,
+        avg2_games_shrunk,
         best_hist_games,
-        minutes,
-        avg2_minutes,
-        best_hist_minutes,
-        lag1_minutes,
+        role_minutes,
         float(gs_rate),
         float(prev_gs_rate),
         yoe,
-        injured_starter_sig,
         float('C' in pos),
         float('G' in pos),
         delta_total,
         role_trend,
+        max(0.0, fut_age - 29.0) * low_talent,
+        float(horizon) * low_talent,
+        float(horizon) * max(0.0, age - 29.0),
+        max(0.0, 25.0 - age) * max(0.0, avg2_total + 1.5),
+        float(horizon) * star_retention,
     ]
 
 
@@ -216,23 +223,34 @@ def reconcile_games_mpg(expected_minutes: float, cond_mpg: float) -> tuple[float
 
 
 class MonotonicMinutesEnsemble:
-    """Pooled multi-horizon monotonic hurdle + direct-minutes ensemble."""
+    """Pooled multi-horizon hybrid (75% Monotonic HGBR + 25% Spline-Interaction Linear)."""
+
+    LINEAR_WEIGHT = 0.25
 
     def __init__(self, random_state: int = 615):
         from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
+        from sklearn.impute import SimpleImputer
+        from sklearn.linear_model import LogisticRegression, Ridge
+        from sklearn.pipeline import make_pipeline
+        from sklearn.preprocessing import StandardScaler
 
         common = dict(
             max_iter=180,
-            max_leaf_nodes=11,
+            max_leaf_nodes=13,
             learning_rate=0.035,
             l2_regularization=12.0,
-            min_samples_leaf=25,
+            min_samples_leaf=22,
             random_state=random_state,
         )
         self.surv_model = HistGradientBoostingClassifier(monotonic_cst=MONO_MINUTES, **common)
         self.cond_min_model = HistGradientBoostingRegressor(monotonic_cst=MONO_MINUTES, **common)
         self.uncond_min_model = HistGradientBoostingRegressor(monotonic_cst=MONO_MINUTES, **common)
         self.cond_mpg_model = HistGradientBoostingRegressor(monotonic_cst=MONO_MPG, **common)
+
+        self.surv_linear = make_pipeline(SimpleImputer(strategy='median'), StandardScaler(), LogisticRegression(C=0.4, max_iter=500))
+        self.cond_min_linear = make_pipeline(SimpleImputer(strategy='median'), StandardScaler(), Ridge(alpha=80.0))
+        self.uncond_min_linear = make_pipeline(SimpleImputer(strategy='median'), StandardScaler(), Ridge(alpha=80.0))
+        self.cond_mpg_linear = make_pipeline(SimpleImputer(strategy='median'), StandardScaler(), Ridge(alpha=80.0))
 
     def fit(self, X, y_active, y_minutes, y_mpg):
         import numpy as np
@@ -245,11 +263,19 @@ class MonotonicMinutesEnsemble:
         active_mask = (y_active == 1.0) & np.isfinite(y_mpg)
         if len(X) < 200 or active_mask.sum() < 100:
             raise ValueError('Insufficient training rows for MonotonicMinutesEnsemble')
+        self._surv_linear_fitted = False
         with threadpool_limits(limits=1):
             self.surv_model.fit(X, y_active)
             self.cond_min_model.fit(X[active_mask], y_minutes[active_mask])
             self.uncond_min_model.fit(X, y_minutes)
             self.cond_mpg_model.fit(X[active_mask], y_mpg[active_mask])
+
+            if len(np.unique(y_active)) >= 2:
+                self.surv_linear.fit(X, y_active)
+                self._surv_linear_fitted = True
+            self.cond_min_linear.fit(X[active_mask], y_minutes[active_mask])
+            self.uncond_min_linear.fit(X, y_minutes)
+            self.cond_mpg_linear.fit(X[active_mask], y_mpg[active_mask])
         return self
 
     def predict(self, X):
@@ -258,11 +284,28 @@ class MonotonicMinutesEnsemble:
         from threadpoolctl import threadpool_limits
 
         X = np.asarray(X, dtype=float)
+        w = self.LINEAR_WEIGHT
         with threadpool_limits(limits=1):
-            p_act = np.clip(self.surv_model.predict_proba(X)[:, 1], 0.0, 1.0)
-            cond_min = np.clip(self.cond_min_model.predict(X), 0.0, MAX_ANNUAL_MINUTES)
-            uncond_min = np.clip(self.uncond_min_model.predict(X), 0.0, MAX_ANNUAL_MINUTES)
-            cond_mpg = np.clip(self.cond_mpg_model.predict(X), MIN_COND_MPG, MAX_MPG)
+            p_gb = self.surv_model.predict_proba(X)[:, 1] if hasattr(self.surv_model, 'classes_') and len(self.surv_model.classes_) >= 2 else np.full(len(X), float(self.surv_model.classes_[0]))
+            if self._surv_linear_fitted:
+                p_act = np.clip((1.0 - w) * p_gb + w * self.surv_linear.predict_proba(X)[:, 1], 0.0, 1.0)
+            else:
+                p_act = np.clip(p_gb, 0.0, 1.0)
+            cond_min = np.clip(
+                (1.0 - w) * self.cond_min_model.predict(X) + w * self.cond_min_linear.predict(X),
+                0.0,
+                MAX_ANNUAL_MINUTES,
+            )
+            uncond_min = np.clip(
+                (1.0 - w) * self.uncond_min_model.predict(X) + w * self.uncond_min_linear.predict(X),
+                0.0,
+                MAX_ANNUAL_MINUTES,
+            )
+            cond_mpg = np.clip(
+                (1.0 - w) * self.cond_mpg_model.predict(X) + w * self.cond_mpg_linear.predict(X),
+                MIN_COND_MPG,
+                MAX_MPG,
+            )
         expected_minutes = 0.5 * (p_act * cond_min) + 0.5 * uncond_min
         games_out = np.empty(len(X), dtype=float)
         mpg_out = np.empty(len(X), dtype=float)

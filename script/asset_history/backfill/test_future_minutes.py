@@ -120,7 +120,7 @@ class MonotonicMinutesEnsembleTest(unittest.TestCase):
             )
             for h in range(1, 10)
         ]
-        self.assertTrue(math.isnan(rookie_rows[0][10]))  # lag1_mpg is NaN for rookies
+        self.assertTrue(all(math.isfinite(v) for v in rookie_rows[0]))
         emin, gp, mpg = self.model.predict(rookie_rows)
         self.assertTrue(np.all(np.isfinite(emin)))
         self.assertTrue(np.all((gp >= 0.0) & (gp <= fm.MAX_GAMES)))
