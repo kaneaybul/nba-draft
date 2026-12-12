@@ -1,71 +1,7 @@
 {
-  "checked_at": "2026-12-12T18:15:31.730199+00:00",
+  "checked_at": "2026-12-12T23:33:58.639116+00:00",
   "status": "needs_review",
   "pending": [
-    {
-      "stage": "pending_trade_review",
-      "date": "2026-12-11",
-      "team": "NOP",
-      "text": "Acquired F Michael Porter Jr., G Terance Mann and draft consideration from Brooklyn in exchange for F Trey Murphy III and G Jordan Poole.",
-      "applied_player_transfers": [
-        {
-          "player": "Michael Porter Jr.",
-          "nba_id": 1629008,
-          "to_team": "NOP"
-        },
-        {
-          "player": "Terance Mann",
-          "nba_id": 1629611,
-          "to_team": "NOP"
-        },
-        {
-          "player": "Trey Murphy III",
-          "nba_id": 1630530,
-          "to_team": "BKN"
-        },
-        {
-          "player": "Jordan Poole",
-          "nba_id": 1629673,
-          "to_team": "BKN"
-        }
-      ]
-    },
-    {
-      "stage": "pending_trade_review",
-      "date": "2026-12-03",
-      "team": "PHX",
-      "text": "Acquired G Dejounte Murray, a future second-round pick and a second-round pick swap from New Orleans in exchange for G Jalen Green.",
-      "applied_player_transfers": [
-        {
-          "player": "Dejounte Murray",
-          "nba_id": 1627749,
-          "to_team": "PHX"
-        },
-        {
-          "player": "Jalen Green",
-          "nba_id": 1630224,
-          "to_team": "NOP"
-        }
-      ]
-    },
-    {
-      "stage": "pending_trade_review",
-      "date": "2026-12-03",
-      "team": "NOP",
-      "text": "Acquired G Jalen Green from Phoenix Suns for G Dejounte Murray, a future second-round pick and a second-round pick swap.",
-      "applied_player_transfers": [
-        {
-          "player": "Jalen Green",
-          "nba_id": 1630224,
-          "to_team": "NOP"
-        },
-        {
-          "player": "Dejounte Murray",
-          "nba_id": 1627749,
-          "to_team": "PHX"
-        }
-      ]
-    },
     {
       "stage": "pending_pick_review",
       "date": "2026-12-03",

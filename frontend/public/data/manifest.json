@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-12T17:44:01Z",
+  "generated_at": "2026-12-12T22:47:11Z",
   "note": "Generated from canonical processed/raw CSV outputs. Public runtime uses static_data shards.",
   "datasets": [
     {
@@ -24,7 +24,7 @@
     },
     {
       "dataset": "injury_outlook",
-      "rows": 91,
+      "rows": 99,
       "file": "injury_outlook.json"
     },
     {
@@ -85,7 +85,7 @@
   ],
   "static_data": {
     "schema_version": 2,
-    "generated_at": "2026-12-12T18:15:31.949Z",
+    "generated_at": "2026-12-12T23:33:58.916Z",
     "max_asset_bytes": 26214400,
     "seasons": [
       2027,
@@ -206,16 +206,16 @@
             "year": 2026,
             "rows": 532,
             "file": "v2/impact_players/2026.json",
-            "bytes": 3278871,
-            "sha256": "5e4da94cbaab74ae0cde8090bed3e85eb11f4da7cf39b2048e5b1e17f276dbcf"
+            "bytes": 3278859,
+            "sha256": "8f752592139c054bcf49307995407b042be73d3e935849724225a4dc4cc5aad2"
           },
           {
             "key": "2027",
             "year": 2027,
             "rows": 641,
             "file": "v2/impact_players/2027.json",
-            "bytes": 4546292,
-            "sha256": "bde2b8c670610f458389a455819143ce0c860bf569117437d3248ac13ae82a12"
+            "bytes": 4547508,
+            "sha256": "7e4ae955e97c7878d5ec6ee51f22b2cbba831e34684d889eed232d923b336bd7"
           }
         ]
       },
@@ -316,8 +316,8 @@
             "year": 2027,
             "rows": 90,
             "file": "v2/team_projections/2027.json",
-            "bytes": 88631,
-            "sha256": "5de7cd8eee16bf29745687cfed66f936408ec380dbd32dfaefec0cb24b7ebac0"
+            "bytes": 88565,
+            "sha256": "8c6256fd82e3bdb1974165ece65960ca10a026c2a0bc2e1cff93fe273c75f381"
           }
         ]
       },
@@ -418,8 +418,8 @@
             "year": 2027,
             "rows": 900,
             "file": "v2/team_lineups/2027.json",
-            "bytes": 679652,
-            "sha256": "1f3c5907be8749db2935f8f1fdc1fc2cf2a089fadb9e1632ace2e00bbde1c152"
+            "bytes": 679658,
+            "sha256": "71933609546b0f21c56c3e9c77b0c6b945698f69c72f1cb0e1528a24718230fa"
           }
         ]
       },
@@ -520,24 +520,24 @@
             "year": 2027,
             "rows": 1230,
             "file": "v2/team_schedules/2027.json",
-            "bytes": 821870,
-            "sha256": "db354e62dddc4639fbfc425bd7a3c1ffc6000ea4a0813ba9b2bd44de27a8d0db"
+            "bytes": 821865,
+            "sha256": "2086ad8526df53e9cd898bd9c731f9684340fcd3ae52820cd0c7e41b1230cb04"
           }
         ]
       },
       "injury_outlook": {
         "strategy": "singleton",
-        "rows": 91,
+        "rows": 99,
         "file": "injury_outlook.json",
-        "bytes": 79467,
-        "sha256": "1f52fed475621368d4a7213b7fa9ea121e350d87a37e3aac76d8b0134e3f6e6d"
+        "bytes": 86490,
+        "sha256": "25d4ee10bb32896b6c5c309ec9e72017ae8436faa3a53d5987e32335ab1e06e9"
       },
       "impact_player_history": {
         "strategy": "singleton",
         "rows": 6108,
         "file": "impact_player_history.json",
-        "bytes": 647716,
-        "sha256": "c118ea1366066be98efb369040e660205704cde5e688c2729c38f00564206a11"
+        "bytes": 647704,
+        "sha256": "58e607d2521572a9724c7c28dd1fa4edacb0a83f5dee5d9ffac264274de93bae"
       },
       "pick_assets": {
         "strategy": "singleton",
@@ -593,14 +593,14 @@
         "rows": 532,
         "file": "offseason_truth.json",
         "bytes": 345578,
-        "sha256": "4b563a69d8f7908ea9d39ea2815e3c6ef4a7d6ce71258d296f1eac1bd1e488fa"
+        "sha256": "05581715f386fade124fbf6a1ec0b3e931c607a5f487e79e1aa2c5e967bcd099"
       },
       "cap_tracker": {
         "strategy": "singleton",
         "rows": 150,
         "file": "cap_tracker.json",
         "bytes": 2181146,
-        "sha256": "55d06fc92af768a5924ed4460300e2791d42d01fc98ecc2ee0c00dc450b8e5d4"
+        "sha256": "2397d707a9058ea95736d214fc9c9fbc48a541bb39c6de31834f958d9c3c4c13"
       },
       "cap_transaction_review": {
         "strategy": "singleton",
