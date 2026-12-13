@@ -2,17 +2,10 @@ name: Daily Refresh and Deploy
 
 on:
   schedule:
-    # Staggered across 0–16h of GitHub Actions public-repo cron queue lag so a slot
-    # reliably lands in the 11:00–13:30 UTC (3:00–5:30 AM PT) post-game morning window.
-    # Any slot firing before 11:00 UTC or after today's refresh already succeeded is skipped by gate in ~4s.
-    - cron: "13 19 * * *"
-    - cron: "17 21 * * *"
-    - cron: "23 23 * * *"
-    - cron: "11 2 * * *"
-    - cron: "17 5 * * *"
-    - cron: "23 8 * * *"
-    - cron: "29 11 * * *"
-    - cron: "37 13 * * *"
+    # Hourly cron behind the ~3s gate job: eliminates multi-hour dead zones regardless of
+    # GitHub Actions' fluctuating public-repo cron queue lag (0–16h+) and auto-retries
+    # on the next hour if a morning run hits a transient failure.
+    - cron: "17 * * * *"
   workflow_dispatch:
 
 permissions:
