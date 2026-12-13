@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-12T22:47:11Z",
+  "generated_at": "2026-12-13T15:48:06Z",
   "note": "Generated from canonical processed/raw CSV outputs. Public runtime uses static_data shards.",
   "datasets": [
     {
@@ -24,7 +24,7 @@
     },
     {
       "dataset": "injury_outlook",
-      "rows": 99,
+      "rows": 92,
       "file": "injury_outlook.json"
     },
     {
@@ -85,7 +85,7 @@
   ],
   "static_data": {
     "schema_version": 2,
-    "generated_at": "2026-12-12T23:33:58.916Z",
+    "generated_at": "2026-12-13T16:00:02.327Z",
     "max_asset_bytes": 26214400,
     "seasons": [
       2027,
@@ -206,16 +206,16 @@
             "year": 2026,
             "rows": 532,
             "file": "v2/impact_players/2026.json",
-            "bytes": 3278859,
-            "sha256": "8f752592139c054bcf49307995407b042be73d3e935849724225a4dc4cc5aad2"
+            "bytes": 3278825,
+            "sha256": "1d7534421a685d91d98a5c4c0a984b942a3abd6a1aa1c02d9b31b4ff34d285c8"
           },
           {
             "key": "2027",
             "year": 2027,
             "rows": 641,
             "file": "v2/impact_players/2027.json",
-            "bytes": 4547508,
-            "sha256": "7e4ae955e97c7878d5ec6ee51f22b2cbba831e34684d889eed232d923b336bd7"
+            "bytes": 4547083,
+            "sha256": "1735bea20b847e2118e23e352a6c8d5034aaf6a7acbd0b08e1e3c5146e9416e6"
           }
         ]
       },
@@ -229,7 +229,7 @@
             "rows": 90,
             "file": "v2/team_projections/2016.json",
             "bytes": 87941,
-            "sha256": "940e8eafe394cc5f63a16a1350e8aec2c612a40a091959b10fa61874cc64be98"
+            "sha256": "7c20936074eb0a33883538c73fe789a256284cbe1ed56664e0926ba9f8a563a3"
           },
           {
             "key": "2017",
@@ -237,7 +237,7 @@
             "rows": 90,
             "file": "v2/team_projections/2017.json",
             "bytes": 87827,
-            "sha256": "0258a320307085005b9e1249a25aa92753b28be2218326f9c37a3bb99e22011e"
+            "sha256": "0982d639a3f5784ba946c42e3bb18a218f8611cf57fcb0cb08f604c52ebd5612"
           },
           {
             "key": "2018",
@@ -245,7 +245,7 @@
             "rows": 90,
             "file": "v2/team_projections/2018.json",
             "bytes": 87923,
-            "sha256": "747e8649562d3b14bb4d1e30bdad5637976e862da3a8e42bf2c3564e03568d65"
+            "sha256": "349d80f322b800b215023da894fd6f8faa5220498d23a5b3782529e48687bc7e"
           },
           {
             "key": "2019",
@@ -253,7 +253,7 @@
             "rows": 90,
             "file": "v2/team_projections/2019.json",
             "bytes": 87974,
-            "sha256": "0695ad9085307ffc776281ab2a58bc6710a0675814b5bcd13d5426b0af111ca5"
+            "sha256": "d44968c2fc4c97d506bfee3af011d167260ab8d8a40fd224272767267ca228cf"
           },
           {
             "key": "2020",
@@ -261,7 +261,7 @@
             "rows": 90,
             "file": "v2/team_projections/2020.json",
             "bytes": 87956,
-            "sha256": "49d4a1d449b78f3c6ea1cb1531dfb24d80418108031520b1f0b107acc78b7587"
+            "sha256": "b7a88af509fae9df398f4e798c997f5291918b8dadb098a521fed957e2f82937"
           },
           {
             "key": "2021",
@@ -269,7 +269,7 @@
             "rows": 90,
             "file": "v2/team_projections/2021.json",
             "bytes": 87854,
-            "sha256": "f0f2e642bf7a826d0e32da346cc1a9441dc03d73c1aff2d7d6142d1f8b71528b"
+            "sha256": "d504101183a62c4951396866222e3904ad43473fb74573fdab69bc053ef9610d"
           },
           {
             "key": "2022",
@@ -277,7 +277,7 @@
             "rows": 90,
             "file": "v2/team_projections/2022.json",
             "bytes": 88013,
-            "sha256": "d1e7c231447dd936dd970cd215cc5d27150fed544d82c412c94e247862f219ac"
+            "sha256": "bf7f4df55d8b33f832e87166dfc6bd00207361ca70b18e3a7b1156604b4cf0fc"
           },
           {
             "key": "2023",
@@ -285,7 +285,7 @@
             "rows": 90,
             "file": "v2/team_projections/2023.json",
             "bytes": 87926,
-            "sha256": "bd292c28484c804bf4fdf891d3392b359832e447a802ea4574658005bc4a3888"
+            "sha256": "46ad1911284a1c20fc40f4fafed97b9e46627641064bdc02acb9bda1946b9557"
           },
           {
             "key": "2024",
@@ -293,7 +293,7 @@
             "rows": 90,
             "file": "v2/team_projections/2024.json",
             "bytes": 87845,
-            "sha256": "7df9aba7ee195f587a846e0566017e5690d1ebad57dc5ea965260308d3879e49"
+            "sha256": "746b485483c3b30fa9882db95e6cec21e96a302f49839b8017a8ebeb05c802a2"
           },
           {
             "key": "2025",
@@ -301,7 +301,7 @@
             "rows": 90,
             "file": "v2/team_projections/2025.json",
             "bytes": 87836,
-            "sha256": "9ca37519005d2e8e45daa9edad81127b87dfff348c07b4de114d29dc057e2e56"
+            "sha256": "bf262a19f42b6a30fd08bbd294e6de3e8ab87549bdd730ba2be4b37c51779006"
           },
           {
             "key": "2026",
@@ -309,15 +309,15 @@
             "rows": 90,
             "file": "v2/team_projections/2026.json",
             "bytes": 87998,
-            "sha256": "f669537f5887beebe33760c1ed95c81d82cfdad59da06f2f8b496f7e471c4c04"
+            "sha256": "c24848554b1770d2ad11e563b3769e3f7f1d2d953e97d490d3e6056405b44426"
           },
           {
             "key": "2027",
             "year": 2027,
             "rows": 90,
             "file": "v2/team_projections/2027.json",
-            "bytes": 88565,
-            "sha256": "8c6256fd82e3bdb1974165ece65960ca10a026c2a0bc2e1cff93fe273c75f381"
+            "bytes": 88655,
+            "sha256": "04c1b6eda59799dff9592ca3d939e9114a2c2e95098c6aec5619b650106e8fd5"
           }
         ]
       },
@@ -418,8 +418,8 @@
             "year": 2027,
             "rows": 900,
             "file": "v2/team_lineups/2027.json",
-            "bytes": 679658,
-            "sha256": "71933609546b0f21c56c3e9c77b0c6b945698f69c72f1cb0e1528a24718230fa"
+            "bytes": 679631,
+            "sha256": "ab32d2a3c33eaae23598b1e163c46142c70932521ff537d3b421df9138a2d8c2"
           }
         ]
       },
@@ -520,24 +520,24 @@
             "year": 2027,
             "rows": 1230,
             "file": "v2/team_schedules/2027.json",
-            "bytes": 821865,
-            "sha256": "2086ad8526df53e9cd898bd9c731f9684340fcd3ae52820cd0c7e41b1230cb04"
+            "bytes": 821656,
+            "sha256": "f359671339a75b1eb6047c9ac260fb78af65da87244d8b1fb42fca3584bc1b52"
           }
         ]
       },
       "injury_outlook": {
         "strategy": "singleton",
-        "rows": 99,
+        "rows": 92,
         "file": "injury_outlook.json",
-        "bytes": 86490,
-        "sha256": "25d4ee10bb32896b6c5c309ec9e72017ae8436faa3a53d5987e32335ab1e06e9"
+        "bytes": 80355,
+        "sha256": "c05e40ecd9d8b189370624cbfe15d6d41caf98c1effa1a161fda82ebe1d8c9e9"
       },
       "impact_player_history": {
         "strategy": "singleton",
         "rows": 6108,
         "file": "impact_player_history.json",
-        "bytes": 647704,
-        "sha256": "58e607d2521572a9724c7c28dd1fa4edacb0a83f5dee5d9ffac264274de93bae"
+        "bytes": 647717,
+        "sha256": "414c2a679feeeb0903de475f8c37cda11dc752b7ecb5f1ac4c746cacd07e2a34"
       },
       "pick_assets": {
         "strategy": "singleton",
@@ -550,8 +550,8 @@
         "strategy": "singleton",
         "rows": 539,
         "file": "draft_prospects.json",
-        "bytes": 3632408,
-        "sha256": "35a8f4865e7f035c5a423734654ad6217c6a939e9e4c62a9ecabfe6d9e826dec"
+        "bytes": 3632376,
+        "sha256": "caec54bf15964feca1ad5b19f40564b5fd4721745470bc3c0fa0bcdb494ce243"
       },
       "draft_tracker_board_summary": {
         "strategy": "singleton",
@@ -593,14 +593,14 @@
         "rows": 532,
         "file": "offseason_truth.json",
         "bytes": 345578,
-        "sha256": "05581715f386fade124fbf6a1ec0b3e931c607a5f487e79e1aa2c5e967bcd099"
+        "sha256": "0ed4612b05bccc8b9d860357e73eb1a324934e7570df4c993344e6ef95c091d2"
       },
       "cap_tracker": {
         "strategy": "singleton",
         "rows": 150,
         "file": "cap_tracker.json",
         "bytes": 2181146,
-        "sha256": "2397d707a9058ea95736d214fc9c9fbc48a541bb39c6de31834f958d9c3c4c13"
+        "sha256": "740e9b257d7023f08e3b6cd2c0b2953916e87ab2aad17a6e365529046e38ebdc"
       },
       "cap_transaction_review": {
         "strategy": "singleton",
