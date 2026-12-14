@@ -14,7 +14,8 @@ def season_of(day):
 
 def player_quote(asset,day):
     value=asset['value'];details=asset.get('details',{});annual=details.get('annual_values',[])
-    if annual:
+    is_dcf=isinstance(details.get('dcf'),dict)
+    if annual and not is_dcf:
         if abs(sum(r['exposure']for r in annual)-4)>1e-8:raise ValueError('Incomplete annual value path')
         if any(not math.isfinite(r[k])for r in annual for k in ['production','asset','exposure']):raise ValueError('Nonfinite annual path')
         remaining=2.;peak=0.
@@ -30,11 +31,11 @@ def player_quote(asset,day):
             if abs(calibration['mean']-value)>.01:raise ValueError('Expected scenario quote does not reconcile')
         if abs(quote-value)>.01:raise ValueError('Annual path disagrees with the published player quote')
     grade=details.get('draft_development')or{}
-    if grade.get('status')=='priced' and day<=grade.get('endpoint',''):
+    if not is_dcf and grade.get('status')=='priced' and day<=grade.get('endpoint',''):
         if abs(grade['value']-details['peak_production'])>.01:
             raise ValueError('Draft appraisal differs from the shared player quote')
     result={'date':day,'value':value,'annual':annual}
-    for key in ('draft_development','raw_annual_production','role_minutes_policy'):
+    for key in ('draft_development','raw_annual_production','role_minutes_policy','dcf'):
         if details.get(key)is not None:result[key]=details[key]
     if details.get('path_calibration',{}).get('status')=='priced':
         result['distribution']={k:details['path_calibration'][k]for k in ('p10','p50','p90','production_quote','contract_adjustment_sum','nba_weight')if k in details['path_calibration']}
@@ -60,9 +61,9 @@ def preserved_history_route(public):
     manifest=public/'asset_history'/version/'manifest.json'
     if not manifest.exists():raise ValueError('Selected Asset History payload is missing')
     published=json.loads(manifest.read_text())
-    prefix='peak4-payroll-0.8-'+version
+    prefixes=('peak4-payroll-0.8-'+version,'dcf8-career-payroll-0.8-'+version)
     method=published.get('method','')
-    if not isinstance(method,str) or (method!=prefix and not method.startswith(prefix+'-')) or len(published.get('teams',[]))!=30:
+    if not isinstance(method,str) or not any(method==p or method.startswith(p+'-') for p in prefixes) or len(published.get('teams',[]))!=30:
         raise ValueError('Selected Asset History manifest is incompatible')
     return version
 
@@ -71,6 +72,12 @@ def build(repo):
     history_route=preserved_history_route(public)
     sys.path.insert(0,str(repo/'script/asset_history'))
     from model_version import DATA_VERSION,METHOD
+    selector_path=public/'asset_history_release.json'
+    if selector_path.exists():
+        sel=json.loads(selector_path.read_text())
+        if sel.get('asset_history_version') and sel.get('method'):
+            DATA_VERSION=sel['asset_history_version']
+            METHOD=sel['method']
     root=public/'asset_history'/DATA_VERSION
     manifest=json.loads((root/'manifest.json').read_text())
     if manifest['method']!=METHOD:raise ValueError('Published asset method differs from application method')
@@ -99,7 +106,12 @@ def build(repo):
     model=json.loads((repo/'processed/asset_history/picks/trained_pick_model.json').read_text())
     if model.get('production_policy')!='year-four-assessed-production-paths-v3':raise ValueError('Published inventories need the shared career-path endpoint-trained pick model')
     if model.get('stock_policy')!='year-four-endpoint-picks-shared-players-v4':raise ValueError('Current release requires shared padded player pricing')
-    slots={str(r['pick']):r['quote']for r in model['pick_curve']}
+    if METHOD.startswith('dcf8-'):
+        import dcf_pricing
+        pick_table=dcf_pricing.build_pick_dcf_table(model)
+        slots={str(s):pick_table[s]['dcf_night'] for s in range(1,61)}
+    else:
+        slots={str(r['pick']):r['quote']for r in model['pick_curve']}
     if len(slots)!=60 or any(not math.isfinite(v)for v in slots.values()):raise ValueError('Incomplete asset pick curve')
     index={}
     reviews=json.loads((repo/'script/asset_history/backfill/reviewed_trade_packages.json').read_text())

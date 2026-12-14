@@ -163,8 +163,10 @@ def load_inputs():
             pick_meta.setdefault(key2, row)
 
     v21_teams = {}
+    release_path = DATA_DIR / "asset_history_release.json"
+    ah_ver = json.loads(release_path.read_text()).get("asset_history_version", "v22") if release_path.exists() else "v22"
     as_of_date = ""
-    for path in sorted((DATA_DIR / "asset_history" / "v21" / "teams").glob("*.json.gz")):
+    for path in sorted((DATA_DIR / "asset_history" / ah_ver / "teams").glob("*.json.gz")):
         with gzip.open(path, "rt") as f:
             d = json.load(f)
         snap = d["snapshots"][-1]

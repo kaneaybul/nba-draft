@@ -166,6 +166,7 @@ PY
   else
     python3 script/frontend/build_shared_contracts.py --repo "$repo"
     sha256sum --check "$work/signed-book.sha256"
+    python3 script/asset_history/build_v22_dcf.py
     python3 script/frontend/build_asset_value_data.py --repo "$repo"
   fi
 else

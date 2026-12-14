@@ -159,11 +159,14 @@ const selector=existsSync(selectorPath)?JSON.parse(readFileSync(selectorPath,'ut
 const expectedSparseMethod='peak4-payroll-0.8-v20-sparse-direct-role-refit-20261116-evidence-v2-transient-roster';
 const expectedSparseAttribution='forecast-based-attribution-v12-sparse-refit-20261116-evidence-v2-transient-roster';
 if(selector){
- if(selector.asset_history_version==='v16'||selector.asset_history_version==='v21'){
+ if(selector.asset_history_version==='v22'){
+  assert.equal(selector.method,'dcf8-career-payroll-0.8-v22');
+  assert.equal(selector.attribution_method,'forecast-based-attribution-v8');
+ }else if(selector.asset_history_version==='v16'||selector.asset_history_version==='v21'){
   assert.equal(selector.method,`peak4-payroll-0.8-${selector.asset_history_version}`);
   assert.equal(selector.attribution_method,'forecast-based-attribution-v8');
  }else{
-  assert.equal(selector.asset_history_version,'v20','Independent history selector must name a verified release (v16, v20, or v21)');
+  assert.equal(selector.asset_history_version,'v20','Independent history selector must name a verified release (v16, v20, v21, or v22)');
   assert.equal(selector.method,expectedSparseMethod);
   assert.equal(selector.attribution_method,expectedSparseAttribution);
  }
@@ -181,7 +184,7 @@ if(existsSync(resolve(data,'manifest.json'))){
   assert.equal(book.method,selector.attribution_method);
   assert.equal(book.valuation_method,selector.method);
  }
- const priorVersion=version==='v21'?'v16':version==='v16'?'v15':null;
+ const priorVersion=version==='v22'?'v21':version==='v21'?'v16':version==='v16'?'v15':null;
  if(priorVersion && existsSync(resolve(publicRoot,`data/asset_history/${priorVersion}/attribution/${manifest.teams[0].team}.json`))) {
   for(const team of manifest.teams) {
    const stale=JSON.parse(readFileSync(resolve(publicRoot,`data/asset_history/${priorVersion}/attribution/${team.team}.json`),'utf8'));

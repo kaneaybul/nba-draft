@@ -25,6 +25,7 @@ __pycache__/
 frontend/public/data/asset_history/v2/teams/*.json
 frontend/public/data/asset_history/v16/teams/*.json
 frontend/public/data/asset_history/v21/teams/*.json
+frontend/public/data/asset_history/v22/teams/*.json
 frontend/public/data/asset_history/v19/
 frontend/public/data/asset_history/v20/
 frontend/public/data/draft_class_results.json

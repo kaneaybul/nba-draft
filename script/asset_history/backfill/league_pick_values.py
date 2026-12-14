@@ -349,11 +349,12 @@ def value_portfolio(asof,view,sim,model,years,reporting_cap=None,year_weights=No
         counts=np.bincount(owners[:,j],minlength=len(OWNER_NAMES));sums=np.bincount(owners[:,j],weights=values,minlength=len(OWNER_NAMES));slots=np.bincount(owners[:,j],weights=nums,minlength=len(OWNER_NAMES))
         for k in np.flatnonzero(counts[:30]):
             owner=OWNER_NAMES[k];chance=counts[k]/n;mean=slots[k]/counts[k]
-            suffix=(' · conditional entitlement'if chance<.999999 else'')+(' · season accrual'if w<.999999 else'')
+            rnd_s='1st'if p[2]==1 else'2nd'
+            suffix=(f' (swap/prot. · {chance*100:.0f}%)'if chance<.999999 else'')+(' · season accrual'if w<.999999 else'')
             accrual_note=(f'{w:.1%} season accrual; 'if w<.999999 else'')
             details={'endpoint_production':float(production_sums[k]/n),'contract_adjustment':float((sums[k]-production_sums[k])/n),'stock_policy':model.get('stock_policy','legacy')}
             if w<.999999:details['accrual_weight']=float(w)
-            by_team[owner].append(dict(id=f'pick:{p[0]}:{p[1]}:{p[2]}',kind='pick',name=f'{p[1]} {p[0]} round{p[2]}'+suffix,value=float(sums[k]/n),
+            by_team[owner].append(dict(id=f'pick:{p[0]}:{p[1]}:{p[2]}',kind='pick',name=f'{p[1]} {p[0]} {rnd_s}'+suffix,value=float(sums[k]/n),
                 source='Dated reviewed trade/penalty rules; official NBA draft orders; joint forecast outcomes; trained production/rookie-cost model',
                 note=f'{accrual_note}{chance:.1%} holding probability; mean selection {mean:.1f} conditional on holding. Protections and swaps share the same simulated outcomes.',
                 physical_origin=p[0],draft_year=p[1],round=p[2],holding_probability=float(chance),expected_selection_if_held=float(mean),

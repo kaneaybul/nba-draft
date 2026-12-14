@@ -222,11 +222,13 @@ async function loadAssetValuations(cacheBust?: string, season?: number): Promise
     throw new Error("The current asset valuation release has inconsistent source dates. Reload after the update finishes.");
   }
   const isSupportedRelease = (m?: string, v?: string) =>
-    (m === "peak4-payroll-0.8-v21" && v === "v21") || (m === "peak4-payroll-0.8-v16" && v === "v16");
+    (m === "dcf8-career-payroll-0.8-v22" && v === "v22")
+    || (m === "peak4-payroll-0.8-v21" && v === "v21")
+    || (m === "peak4-payroll-0.8-v16" && v === "v16");
   const liveStandard = isSupportedRelease(data.method, data.history_version)
     && isSupportedRelease(historicalRelease.method, historicalRelease.history_version);
   const liveLegacyOverlay = (currentRole || currentRolling)
-    && (data.history_version === "v16" || data.history_version === "v21")
+    && (data.history_version === "v16" || data.history_version === "v21" || data.history_version === "v22")
     && isSupportedRelease(historicalRelease.method, historicalRelease.history_version);
   if (!liveStandard && !liveLegacyOverlay) {
     throw new Error("The current asset valuation release is unavailable. Reload after the update finishes.");
