@@ -1,4 +1,5 @@
 import { AssetHistoryWorkspace } from "./AssetHistory";
+import { CoincidenceTradeFinder } from "./CoincidenceTradeFinder";
 import { playerFourYearAssetValue, playerRollingFourYearProduction, playerValueExposures } from "./assetValue";
 import { ProjectionHistory } from "./PreseasonArchive";
 import { Component, type CSSProperties, type ChangeEvent, type ErrorInfo, lazy, type MouseEvent, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
@@ -2369,11 +2370,22 @@ function TradeRecommendationsWorkspace({ data, season, onOpenSandbox }: { data: 
   const maybeCount = recommendations.filter((item) => item.verdict === "Maybe").length;
   const needLabels = selectedMeta ? tradeRecommendationNeedLabels(selectedMeta) : [];
 
+  const [engineMode, setEngineMode] = useSessionState<"coincidence" | "quick">("tradeRecs:mode", "coincidence");
   const openRecommendation = (recommendation: TradeRecommendation) => {
     if (typeof window !== "undefined") {
       window.sessionStorage.setItem("trade:left", JSON.stringify(recommendation.left));
       window.sessionStorage.setItem("trade:right", JSON.stringify(recommendation.right));
       window.sessionStorage.setItem("trade:third", JSON.stringify(null));
+      window.sessionStorage.setItem("trade:panelTab", JSON.stringify("review"));
+    }
+    onOpenSandbox();
+  };
+
+  const openCoincidenceDeal = (left: TradeSideState, right: TradeSideState, third: TradeSideState | null) => {
+    if (typeof window !== "undefined") {
+      window.sessionStorage.setItem("trade:left", JSON.stringify(left));
+      window.sessionStorage.setItem("trade:right", JSON.stringify(right));
+      window.sessionStorage.setItem("trade:third", JSON.stringify(third));
       window.sessionStorage.setItem("trade:panelTab", JSON.stringify("review"));
     }
     onOpenSandbox();
@@ -2394,41 +2406,55 @@ function TradeRecommendationsWorkspace({ data, season, onOpenSandbox }: { data: 
             ))}
           </select>
         </label>
-        <div className="trade-recs-kpis">
-          <MetricPill label="Recommendations" value={formatNumber(recommendations.length, 0)} tone="gold" />
-          <MetricPill label="Accepted" value={formatNumber(acceptedCount, 0)} tone="green" />
-          <MetricPill label="Maybe" value={formatNumber(maybeCount, 0)} tone="teal" />
+        <div className="ctf-mode-switch" role="group" aria-label="Trade recommendation engine">
+          <button type="button" className={engineMode === "coincidence" ? "active" : ""} onClick={() => setEngineMode("coincidence")}>
+            Coincidence of Wants (2 &amp; 3-Team)
+          </button>
+          <button type="button" className={engineMode === "quick" ? "active" : ""} onClick={() => setEngineMode("quick")}>
+            Quick 2-Team ({recommendations.length})
+          </button>
         </div>
       </section>
 
-      <section className="trade-recs-context">
-        <div>
-          <span>Needs</span>
-          <strong>{needLabels.length ? needLabels.join(" / ") : "Balanced"}</strong>
-        </div>
-        <div>
-          <span>Sort</span>
-          <strong>Mutual viability + interest</strong>
-        </div>
-        <div>
-          <span>Model</span>
-          <strong>Fit, timeline, value, scale, CBA</strong>
-        </div>
-      </section>
+      {engineMode === "coincidence" ? (
+        <CoincidenceTradeFinder
+          selectedTeam={selectedTeam}
+          players={players}
+          picks={data.picks}
+          onOpenInSandbox={openCoincidenceDeal}
+        />
+      ) : (
+        <>
+          <section className="trade-recs-context">
+            <div>
+              <span>Needs</span>
+              <strong>{needLabels.length ? needLabels.join(" / ") : "Balanced"}</strong>
+            </div>
+            <div>
+              <span>Accepted / Maybe</span>
+              <strong>{formatNumber(acceptedCount, 0)} / {formatNumber(maybeCount, 0)}</strong>
+            </div>
+            <div>
+              <span>Model</span>
+              <strong>Fit, timeline, value, scale, CBA</strong>
+            </div>
+          </section>
 
-      <section className="trade-recs-list">
-        {recommendations.length === 0 ? (
-          <div className="empty trade-recs-empty">No legal or reviewable recommendations cleared the model screens for this team.</div>
-        ) : recommendations.map((recommendation, index) => (
-          <TradeRecommendationCard
-            key={recommendation.id}
-            rank={index + 1}
-            recommendation={recommendation}
-            teamMeta={teamMeta}
-            onOpen={() => openRecommendation(recommendation)}
-          />
-        ))}
-      </section>
+          <section className="trade-recs-list">
+            {recommendations.length === 0 ? (
+              <div className="empty trade-recs-empty">No legal or reviewable recommendations cleared the model screens for this team.</div>
+            ) : recommendations.map((recommendation, index) => (
+              <TradeRecommendationCard
+                key={recommendation.id}
+                rank={index + 1}
+                recommendation={recommendation}
+                teamMeta={teamMeta}
+                onOpen={() => openRecommendation(recommendation)}
+              />
+            ))}
+          </section>
+        </>
+      )}
     </main>
   );
 }

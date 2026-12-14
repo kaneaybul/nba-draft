@@ -134,6 +134,8 @@ jobs:
         run: |
           source .work-runtime/environment.sh
           NBA_REFRESH_WORK_DIR="$RUNNER_TEMP/work-refresh" bash script/frontend/run_work_refresh.sh
+          python3 script/trade_finder/build_trade_suggestions.py
+          cp frontend/public/data/trade_suggestions.json frontend/dist/data/trade_suggestions.json
 
       - name: Prune unused legacy asset history from dist before Pages deploy
         run: |
