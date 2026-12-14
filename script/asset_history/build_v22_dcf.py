@@ -82,25 +82,23 @@ def _load_attr_v21(src_dir: Path, team: str) -> dict:
 
 
 def _expected_dcf_aging(old_asset: dict, start: str, end: str) -> float:
-    """Expected DCF change over (start -> end) from 8% time-value unwind + aging clock.
+    """Expected production-PV change over (start -> end) from 8% time unwind minus consumed season production.
 
-    For a continuing player with known opening annual curve, advancing the clock by
-    dt years unwinds the 8% discount rate (+dt * 8% on future PV) while consuming dt
-    of the current season's cash flow (-dt * cf_0).
+    Strictly uses production PV (excluding contract surplus/liability) so contract
+    burn-off (e.g. shedding a bad contract year) stays in Contract Management and
+    Player/Draftee Development equals the exact surprise revision vs. expected aging.
     """
     dt = max(0.0, (date.fromisoformat(end) - date.fromisoformat(start)).days / 365.25)
     if dt <= 1e-6:
         return 0.0
     det = old_asset.get("details") or {}
     annual = det.get("annual_values") or []
-    val = float(old_asset["value"])
     if not annual:
         return 0.0
-    cf0 = float(annual[0].get("asset", 0.0))
-    # Present-value identity: d(PV)/dt = r * PV - CF_0 (discounted cash flow unwind minus consumed season CF)
-    # Clamp dt to <= 0.35 yr per monthly step for smooth linearity
+    prod_pv = float(det.get("peak_production") or 0.0)
+    p0 = float(annual[0].get("production", 0.0))
     step = min(0.35, dt)
-    return (dcf.DISCOUNT_RATE * val - cf0) * step
+    return (dcf.DISCOUNT_RATE * prod_pv - p0) * step
 
 
 def _player_bucket(asset: dict, asof: str) -> str:
