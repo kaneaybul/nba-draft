@@ -375,20 +375,14 @@ def build_team_profiles(inp):
         proj_wins = float(tp.get("projected_wins") or 41.0)
         act_wins = int(tp.get("actual_wins") or 0)
         act_losses = int(tp.get("actual_losses") or 0)
-        top3 = sorted(players, key=lambda x: x["prod"], reverse=True)[:3]
-        star_age = sum(p["age"] for p in top3) / max(1, len(top3))
-        young_val = sum(p["val"] for p in players if p["age"] <= 23.5 and p["val"] > 0)
-
-        if proj_wins >= 49:
-            window = "Contender"
-        elif proj_wins >= 42:
-            window = "Playoff Push"
-        elif proj_wins < 34 and young_val >= 160 and star_age < 26.5:
-            window = "Rebuild"
-        elif young_val >= 180 and own_2027_first_prob >= 0.25:
-            window = "Ascending Core"
-        else:
-            window = "Retool"
+        top5 = sorted(players, key=lambda x: max(x["val"], x["prod"]), reverse=True)[:5]
+        core_weights = [max(10.0, p["val"]) + 0.35 * max(0.0, p["prod"]) for p in top5]
+        core_age = sum(p["age"] * w for p, w in zip(top5, core_weights)) / max(1.0, sum(core_weights))
+        # Continuous dials (no subjective rebuild/contender cliffs):
+        # 1. win_now in (0, 1): smooth logistic of projected wins centered at 41W
+        win_now = round(1.0 / (1.0 + math.exp(-(proj_wins - 41.0) / 7.5)), 3)
+        # 2. pick_scarcity in [-1, 1]: pick-rich (10+ 1sts => -1.0) vs pick-starved (2 1sts => +1.0)
+        pick_scarcity = round(max(-1.0, min(1.0, (6.0 - first_count) / 4.0)), 3)
 
         deficits = {
             sk: round(-(float(tp.get(sk) or 0.0) - skill_means[sk]) / skill_stds[sk], 2)
@@ -422,9 +416,9 @@ def build_team_profiles(inp):
             is_rookie_gem = p["yoe"] == 0 and p["val"] >= 45.0
             is_young_star = (p["age"] <= 21.8 and p["val"] >= 62.0) or (p["age"] <= 23.8 and p["val"] >= 90.0)
             is_young_allstar = p["age"] <= 26.0 and p["prod"] >= 120.0
-            is_contender_mvp = window in ("Contender", "Playoff Push") and p["net"] >= 3.0 and p["val"] >= 90.0
+            is_winning_mvp = win_now >= 0.55 and p["net"] >= 3.0 and p["val"] >= 90.0
             is_franchise = p["val"] >= 150.0 or (p["age"] <= 25.5 and p["val"] >= 115.0)
-            if is_rookie_gem or is_young_star or is_young_allstar or is_contender_mvp or is_franchise:
+            if is_rookie_gem or is_young_star or is_young_allstar or is_winning_mvp or is_franchise:
                 p["role"] = "untouchable"
             elif p["val"] >= 70.0 or (p["prod"] >= 80.0 and p["net"] >= 1.2):
                 p["role"] = "core"
@@ -435,20 +429,22 @@ def build_team_profiles(inp):
             else:
                 p["role"] = "filler"
 
+            age_mismatch = (1.0 - win_now) * max(0.0, p["age"] - core_age - 2.0)
             p["surplus"] = (
                 (pos_need[p["pos"]] < -0.35 and p["role"] != "untouchable")
-                or (window in ("Rebuild", "Retool") and p["age"] >= 27.5 and p["sal27"] >= 15.0)
+                or (age_mismatch >= 2.0 and p["sal27"] >= 15.0)
                 or (tax_over > 5.0 and p["sal27"] >= 20.0 and p["role"] != "untouchable")
             )
 
         profiles[t] = {
             "team": t,
             "team_name": tp.get("team_name", t),
-            "window": window,
             "projected_wins": round(proj_wins, 1),
+            "win_now": win_now,
+            "core_age": round(core_age, 1),
+            "pick_scarcity": pick_scarcity,
             "record": f"{act_wins}-{act_losses}",
             "net_rating": round(float(tp.get("total") or 0.0), 2),
-            "star_age": round(star_age, 1),
             "active_salary": round(active_sal, 2),
             "tax_over": tax_over,
             "apron1_room": apron1_room,
@@ -540,33 +536,29 @@ def check_cba_legal(prof, out_players, in_players, thresholds):
 
 
 def player_fit_for_team(prof, p):
-    """Fast heuristic fit for building the sparse desire graph."""
+    """Fast heuristic fit for building the sparse desire graph using continuous team dials."""
     sk_dot = sum(max(0.0, prof["deficits"][sk]) * p["skill_z"][sk] for sk in SKILLS) / 3.0
     pos_fit = prof["pos_need"][p["pos"]] * 4.0
     mpg_scale = min(1.15, max(0.35, p["mpg"] / 28.0))
     synergy = (sk_dot * 4.5 + pos_fit) * mpg_scale
 
-    win = prof["window"]
-    win_bonus = 0.0
-    if win in ("Contender", "Playoff Push"):
-        win_bonus += p["net"] * 5.0
-        if p["age"] <= 21.5 and p["net"] < -0.5:
-            win_bonus -= 6.0
-    elif win in ("Rebuild", "Ascending Core"):
-        if p["age"] <= 25.5 and p["val"] >= 28.0:
-            win_bonus += 8.0 + max(0.0, (25.5 - p["age"]) * 1.8)
-        elif p["age"] >= 29.0:
-            win_bonus -= 9.0
-    else:
-        win_bonus += p["net"] * 3.0
-        if p["age"] <= 26.5:
-            win_bonus += 3.0
+    win_now = prof["win_now"]
+    age_gap = p["age"] - prof["core_age"]
 
-    return synergy + win_bonus
+    # Smooth win-now impact vs core-age timeline fit
+    timeline_bonus = win_now * p["net"] * 5.8
+    if p["age"] <= 21.5 and p["net"] < -0.5:
+        timeline_bonus -= win_now * 7.0
+    if age_gap <= 2.0 and p["val"] >= 25.0:
+        timeline_bonus += (1.0 - win_now) * min(10.0, 5.0 + max(0.0, 2.0 - age_gap) * 1.4)
+    elif age_gap > 2.5:
+        timeline_bonus -= (1.0 - win_now) * min(12.0, (age_gap - 2.5) * 2.2)
+
+    return synergy + timeline_bonus
 
 
 def score_team_utility(prof, out_players, in_players, out_picks, in_picks, thresholds, cba_method=""):
-    """Compute non-zero-sum GM utility with S_slot displacement, post-trade role minutes, and deficit-only skill synergy."""
+    """Compute non-zero-sum GM utility with S_slot displacement, role minutes, deficit synergy, and continuous team dials."""
     tax_line = thresholds["tax"] / 1e6
     apron1_line = thresholds["apron1"] / 1e6
 
@@ -611,38 +603,38 @@ def score_team_utility(prof, out_players, in_players, out_picks, in_picks, thres
     surplus_relief = sum(4.5 for p in out_players if p["surplus"])
     synergy_total = skill_synergy + role_mpg_delta + surplus_relief
 
-    # 3. Window Alignment (pick vs. player & win-now impact)
-    win = prof["window"]
+    # 3. Continuous Timeline & Pick-Scarcity Alignment (no hard rebuild/contender cliffs)
+    win_now = prof["win_now"]
+    core_age = prof["core_age"]
     pick_in_val = sum(k["val"] for k in in_picks)
     pick_out_val = sum(k["val"] for k in out_picks)
-    window_delta = 0.0
     net_delta = sum(p["net"] * min(1.1, post_mpg.get(p["id"], p["mpg"]) / 28.0) for p in in_players) - sum(
         p["net"] * min(1.1, p["mpg"] / 28.0) for p in out_players
     )
-    if win in ("Contender", "Playoff Push"):
-        window_delta += net_delta * 6.0 + (pick_out_val - pick_in_val) * 0.12
-    elif win in ("Rebuild", "Ascending Core"):
-        # Converting picks into young building blocks (age <= 23.5) is timeline-aligned, not pick-burning
-        young_in_val = sum(max(0.0, p["val"]) for p in in_players if p["age"] <= 23.5)
-        effective_pick_out = max(0.0, pick_out_val - young_in_val)
-        window_delta += (pick_in_val - effective_pick_out) * 0.14
-        for p in out_players:
-            if p["age"] >= 27.0 and p["sal27"] >= 22.0 and p["con_adj"] < -30.0:
-                window_delta += 10.0
-        for p in in_players:
-            if p["age"] >= 29.0 and not p["expiring"]:
-                window_delta -= 8.0
-        # Own-2027-pick lottery incentive when a Rebuild team cashes out win-now veterans
-        if (
-            win == "Rebuild"
-            and prof["own_2027_first_prob"] >= 0.40
-            and net_delta < -0.35
-            and any(p["age"] >= 26.5 and p["net"] >= 0.30 for p in out_players)
-        ):
-            window_delta += min(9.0, -net_delta * 3.5 * prof["own_2027_first_prob"])
-    else:
-        if prof["first_count"] <= 4:
-            window_delta += (pick_in_val - pick_out_val) * 0.15
+
+    # Smoothly blends win-now playoff value (+6.5*win_now) with own-2027 lottery incentive (-3.5*(1-win_now)*own_1st)
+    net_weight = 6.5 * win_now - 3.5 * (1.0 - win_now) * prof["own_2027_first_prob"]
+    timeline_delta = max(-10.0, min(16.0, net_delta * net_weight))
+
+    # Pick preference blends win_now and diminishing marginal utility of draft capital (pick_scarcity)
+    # Offset outgoing picks by incoming core-age talent so consolidating picks for young fits isn't penalized
+    core_young_in_val = sum(max(0.0, p["val"]) for p in in_players if p["age"] <= core_age + 1.5)
+    eff_pick_out = max(0.0, pick_out_val - core_young_in_val)
+    pick_pref = 0.14 * (0.5 - win_now) + 0.08 * prof["pick_scarcity"]
+    timeline_delta += (pick_in_val - eff_pick_out) * pick_pref
+
+    # Smooth contract/age alignment relative to team's core_age
+    for p in out_players:
+        if p["age"] >= core_age + 3.0 and p["sal27"] >= 22.0 and p["con_adj"] < -30.0:
+            timeline_delta += (1.0 - win_now) * 10.0
+    for p in in_players:
+        if p["age"] >= core_age + 4.0 and not p["expiring"]:
+            timeline_delta -= (1.0 - win_now) * 8.0
+
+    # Smoothly penalize low-win teams burning 1st-rounders when not acquiring core-age talent
+    out_firsts = sum(1 for k in out_picks if k["round"] == 1)
+    if out_firsts > 0 and not any(p["age"] <= core_age + 1.5 and p["val"] >= 25.0 for p in in_players):
+        timeline_delta -= ((1.0 - win_now) ** 2) * 18.0 * out_firsts
 
     # 4. Own-Pick Return Premium (Stepien unlock + pivot insurance)
     own_pick_bonus = 0.0
@@ -677,7 +669,7 @@ def score_team_utility(prof, out_players, in_players, out_picks, in_picks, thres
 
     # Effective tradeable value includes objective roster-slot displacement
     slot_adjusted_val = raw_val + slot_utility
-    total_u = 0.72 * slot_adjusted_val + synergy_total + window_delta + own_pick_bonus + cap_delta
+    total_u = 0.72 * slot_adjusted_val + synergy_total + timeline_delta + own_pick_bonus + cap_delta
 
     # Crisp GM reasons
     reasons = []
@@ -832,7 +824,7 @@ def generate_trades(profiles, thresholds):
     desires = defaultdict(list)
     for a in teams:
         pa = profiles[a]
-        is_win_now = pa["window"] in ("Contender", "Playoff Push")
+        win_now = pa["win_now"]
         for b in teams:
             if a == b:
                 continue
@@ -840,30 +832,29 @@ def generate_trades(profiles, thresholds):
             for p in pb["players"]:
                 if p["role"] == "untouchable":
                     continue
-                # Allow blocked high-value young players (e.g. 12-15 mpg surplus) and high-impact vets for contenders
+                # Allow blocked high-value young players (e.g. 12-15 mpg surplus) and high-impact vets for win-now teams
                 if p["mpg"] < 12.0 and not (p["val"] >= 35.0 and p["surplus"]):
                     continue
-                if p["val"] < 18.0 and not (is_win_now and p["net"] >= 0.50 and p["mpg"] >= 22.0):
+                if p["val"] < 18.0 and not (win_now >= 0.45 and p["net"] >= 0.50 and p["mpg"] >= 22.0):
                     continue
 
                 fit = player_fit_for_team(pa, p)
-                # Market availability: boost genuinely gettable players, damp non-surplus rookie-scale cores
+                # Continuous market availability: boost gettable players, damp non-surplus young cores
                 avail_boost = 0.0
                 if p["surplus"]:
                     avail_boost += 6.0
-                if pb["window"] in ("Rebuild", "Retool") and p["age"] >= 27.0:
-                    avail_boost += 5.0
-                if p["expiring"] and pb["window"] not in ("Contender", "Playoff Push"):
-                    avail_boost += 3.5
+                if p["age"] >= pb["core_age"] + 2.5:
+                    avail_boost += (1.0 - pb["win_now"]) * 6.0
+                if p["expiring"]:
+                    avail_boost += (1.0 - pb["win_now"]) * 4.5
                 if pb["tax_over"] > 5.0 and p["sal27"] >= 15.0:
                     avail_boost += 3.0
-                if not p["surplus"] and p["age"] <= 23.5 and p["val"] >= 50.0 and pb["window"] in ("Rebuild", "Ascending Core", "Contender"):
-                    avail_boost -= 5.5
+                if not p["surplus"] and p["age"] <= pb["core_age"] + 1.0 and p["val"] >= 50.0:
+                    avail_boost -= 5.0
 
-                if is_win_now:
-                    talent_term = min(11.0, max(0.0, p["net"] * 4.5)) + min(6.0, max(0.0, p["val"]) * 0.05)
-                else:
-                    talent_term = min(12.0, max(0.0, p["val"]) * 0.08)
+                win_talent = min(11.0, max(0.0, p["net"] * 4.5)) + min(6.0, max(0.0, p["val"]) * 0.05)
+                val_talent = min(12.0, max(0.0, p["val"]) * 0.08)
+                talent_term = win_now * win_talent + (1.0 - win_now) * val_talent
 
                 score = fit + avail_boost + talent_term
                 if score >= 8.0:
@@ -876,10 +867,6 @@ def generate_trades(profiles, thresholds):
     def package_deal(kind, legs, shakeup=False):
         t_scores = {}
         for t, leg in legs.items():
-            # Real NBA guardrail: Rebuild teams don't burn 1st-round picks unless acquiring young talent (age <= 24.5)
-            if profiles[t]["window"] == "Rebuild" and any(k["round"] == 1 for k in leg["out_picks"]):
-                if not any(p["age"] <= 24.5 and p["val"] >= 25.0 for p in leg["in_players"]):
-                    return None
             legal, cba_method = check_cba_legal(profiles[t], leg["out_players"], leg["in_players"], thresholds)
             if not legal:
                 return None
@@ -916,7 +903,8 @@ def generate_trades(profiles, thresholds):
             sc = t_scores[t]
             sides[t] = {
                 "team": t,
-                "window": profiles[t]["window"],
+                "projected_wins": profiles[t]["projected_wins"],
+                "core_age": profiles[t]["core_age"],
                 "in_players": [
                     {
                         "id": p["id"],
@@ -1187,8 +1175,9 @@ def main():
         compact_profiles[t] = {
             "team": t,
             "team_name": p["team_name"],
-            "window": p["window"],
             "projected_wins": p["projected_wins"],
+            "core_age": p["core_age"],
+            "win_now": p["win_now"],
             "record": p["record"],
             "net_rating": p["net_rating"],
             "active_salary": p["active_salary"],

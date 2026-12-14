@@ -28,7 +28,8 @@ type SuggestionPick = {
 
 type SuggestionSide = {
   team: string;
-  window: string;
+  projected_wins?: number;
+  core_age?: number;
   in_players: SuggestionPlayer[];
   out_players: SuggestionPlayer[];
   in_picks: SuggestionPick[];
@@ -60,8 +61,9 @@ type SuggestionDeal = {
 type TeamProfile = {
   team: string;
   team_name: string;
-  window: string;
   projected_wins: number;
+  core_age?: number;
+  win_now?: number;
   record: string;
   net_rating: number;
   active_salary: number;
@@ -192,8 +194,11 @@ export function CoincidenceTradeFinder({
       {profile && (
         <section className="ctf-profile">
           <div>
-            <span>GM Window</span>
-            <strong>{profile.window} · {profile.record} ({profile.projected_wins.toFixed(0)}W proj)</strong>
+            <span>Outlook &amp; Core</span>
+            <strong>
+              {profile.record} ({profile.projected_wins.toFixed(0)}W proj)
+              {profile.core_age != null ? ` · Core age ${profile.core_age.toFixed(1)}` : ""}
+            </strong>
           </div>
           <div>
             <span>Cap / Tax Posture</span>
@@ -265,7 +270,10 @@ export function CoincidenceTradeFinder({
                         <div className="ctf-side-head">
                           <div>
                             <strong>{t}</strong>
-                            <span className="ctf-window">{side.window}</span>
+                            <span className="ctf-window">
+                              {side.projected_wins != null ? `${side.projected_wins.toFixed(0)}W` : ""}
+                              {side.core_age != null ? ` · age ${side.core_age.toFixed(1)}` : ""}
+                            </span>
                           </div>
                           <div className="ctf-side-nums">
                             <span className={side.val_net >= 0 ? "ctf-pos" : "ctf-neg"}>Value {fmtSigned(side.val_net)}</span>
