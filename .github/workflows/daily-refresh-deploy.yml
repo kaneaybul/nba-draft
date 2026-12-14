@@ -7,6 +7,12 @@ on:
     # on the next hour if a morning run hits a transient failure.
     - cron: "17 * * * *"
   workflow_dispatch:
+    inputs:
+      reseed_asset_history:
+        description: "Full historical reseed of Asset History (use after minutes/valuation model changes)"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -133,7 +139,7 @@ jobs:
           DATABALLR_SIGNING_SECRET: ${{ secrets.DATABALLR_SIGNING_SECRET }}
         run: |
           source .work-runtime/environment.sh
-          NBA_REFRESH_WORK_DIR="$RUNNER_TEMP/work-refresh" bash script/frontend/run_work_refresh.sh
+          NBA_REFRESH_RESEED="${{ github.event.inputs.reseed_asset_history == 'true' && '1' || '0' }}" NBA_REFRESH_WORK_DIR="$RUNNER_TEMP/work-refresh" bash script/frontend/run_work_refresh.sh
           python3 script/trade_finder/build_trade_suggestions.py
           cp frontend/public/data/trade_suggestions.json frontend/dist/data/trade_suggestions.json
 

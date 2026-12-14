@@ -150,7 +150,13 @@ if [[ "$contracts_refreshed" -eq 1 ]]; then
   python3 script/frontend/prepare_shared_minutes_config.py --repo "$repo" --work-dir "$work/shared-minutes"
   source "$work/shared-minutes/env.sh"
   refresh_rc=0
-  python3 -u script/asset_history/refresh.py --repo "$repo" --work-dir "$work/asset-history" --skip-contract-refresh 2>&1 | tee "$work/asset_refresh.log" || refresh_rc="${PIPESTATUS[0]}"
+  reseed_args=()
+  if [[ "${NBA_REFRESH_RESEED:-0}" == "1" ]]; then
+    echo 'Full historical reseed requested: clearing v21 sealed snapshots before re-running refresh.py --reseed'
+    rm -rf frontend/public/data/asset_history/v21/manifest.json frontend/public/data/asset_history/v21/refresh_status.json frontend/public/data/asset_history/v21/teams frontend/public/data/asset_history/v21/attribution
+    reseed_args+=(--reseed)
+  fi
+  python3 -u script/asset_history/refresh.py --repo "$repo" --work-dir "$work/asset-history" --skip-contract-refresh "${reseed_args[@]}" 2>&1 | tee "$work/asset_refresh.log" || refresh_rc="${PIPESTATUS[0]}"
   if [[ "$refresh_rc" -ne 0 ]]; then
     echo "::warning::Asset history refresh paused for review; retaining last validated asset-history snapshot."
     git checkout -- frontend/public/data/asset_history/ processed/asset_history/picks/trained_pick_model.json 2>/dev/null || true
