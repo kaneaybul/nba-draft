@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Fast Coincidence-of-Wants 2-team and 3-team NBA trade suggestion engine.
+"""Fast Coincidence-of-Wants NBA trade suggestion engine (v2).
 
-Reads already-published v21 asset valuations, cap_tracker.json, impact_players,
-and team_projections, and generates CBA-legal, non-zero-sum utility trade
-suggestions in ~2-5 seconds into frontend/public/data/trade_suggestions.json.
+Reads already-published asset valuations, cap_tracker.json, pick_assets.json,
+impact_players, and team_projections, and generates CBA-legal 2-team and 3-team
+trades across four archetypes (Buyer/Seller, Cap/Tax Relief, 3-Team, Challenge
+Swap) in ~5 seconds into frontend/public/data/trade_suggestions.json.
 """
 from __future__ import annotations
 
 import gzip
 import json
 import math
+import re
 import time
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -34,9 +36,40 @@ SKILL_LABELS = {
 POSITIONS = ["PG", "SG", "SF", "PF", "C"]
 POS_KEYS = {"PG": "pg_share", "SG": "sg_share", "SF": "sf_share", "PF": "pf_share", "C": "c_share"}
 
+# Notable active 2026-27 Traded Player Exceptions (still subject to hard caps).
+CURATED_TPES = {
+    "CLE": [("Strus TPE", 16.7), ("Ball TPE", 10.0)],
+    "NOP": [("Murphy/MPJ TPE", 11.5)],
+}
+
 
 def norm_name(s: str) -> str:
     return "".join(ch for ch in (s or "").lower() if ch.isalnum())
+
+
+def format_pick_label(year: int, origin: str, rnd: int, prob: float, raw_label: str = "", asset_type: str = "", protection: str = "") -> str:
+    rnd_str = "1st" if rnd == 1 else "2nd"
+    base = f"{year} {origin} {rnd_str}"
+    if prob >= 0.995 and not protection and asset_type != "pick_swap":
+        return base
+    low = (raw_label or "").lower()
+    prot = (protection or "").strip()
+    if prot:
+        return f"{base} ({prot} prot.)"
+    m_top = re.search(r"top[- ](\d+)", low)
+    if m_top:
+        return f"{base} (top-{m_top.group(1)} prot.)"
+    if "least favorable" in low:
+        return f"{base} (least fav. pool)"
+    if "most favorable" in low or "more favorable" in low:
+        return f"{base} (most fav. swap)"
+    if asset_type == "pick_swap" or "swap" in low:
+        return f"{base} (swap)"
+    if "if " in low or prob < 0.995:
+        if prob >= 0.65:
+            return f"{base} (protected/swap · {int(round(prob * 100))}%)"
+        return f"{base} (swap/prot. · {int(round(prob * 100))}%)"
+    return base
 
 
 def load_inputs():
@@ -49,13 +82,22 @@ def load_inputs():
         "apron2": float(season_row["second_apron"]),
     }
 
-    # Hard-capped teams
     hard_caps = {}
     for hc in cap_data.get("hard_caps", []):
         if hc.get("year") == 2027 and hc.get("team") and hc.get("hard_cap_amount"):
             hard_caps[hc["team"]] = float(hc["hard_cap_amount"])
 
-    # Team cap summary
+    # Unused 2026-27 exceptions that can absorb trades under the 2023 CBA
+    team_exceptions = defaultdict(list)
+    for ex in cap_data.get("exceptions", []):
+        if ex.get("year") != 2027 or not ex.get("team") or not ex.get("amount"):
+            continue
+        nm = str(ex.get("name") or "")
+        if any(k in nm for k in ("Non-Taxpayer MLE", "Room Exception", "Bi-Annual", "Trade")):
+            team_exceptions[ex["team"]].append((nm, round(float(ex["amount"]) / 1e6, 2)))
+    for t, tpes in CURATED_TPES.items():
+        team_exceptions[t].extend(tpes)
+
     team_cap = {}
     for ts in cap_data.get("team_seasons", []):
         if ts.get("year") == 2027 and ts.get("team"):
@@ -66,9 +108,9 @@ def load_inputs():
                 "apron1_room": float(ts.get("first_apron_room_renounced") or ts.get("first_apron_room") or 0.0),
                 "apron2_room": float(ts.get("second_apron_room_renounced") or ts.get("second_apron_room") or 0.0),
                 "hard_cap": hard_caps.get(t),
+                "exceptions": sorted(team_exceptions.get(t, []), key=lambda x: -x[1]),
             }
 
-    # Contracts indexed by (team, nba_id) and (team, norm_name)
     contracts_by_id = {}
     contracts_by_name = {}
     for r in cap_data.get("contracts", []):
@@ -98,7 +140,6 @@ def load_inputs():
             contracts_by_id[(t, int(r["nba_id"]))] = info
         contracts_by_name[(t, norm_name(r.get("player_name", "")))] = info
 
-    # Impact players (2027)
     impact_rows = json.loads((DATA_DIR / "v2" / "impact_players" / "2027.json").read_text())
     impact_by_id = {}
     impact_by_name = {}
@@ -107,11 +148,20 @@ def load_inputs():
             impact_by_id[int(r["nba_id"])] = r
         impact_by_name[norm_name(r.get("player_name", ""))] = r
 
-    # Team projections (2027 base)
     tp_rows = json.loads((DATA_DIR / "v2" / "team_projections" / "2027.json").read_text())
     team_proj = {r["team"]: r for r in tp_rows if r.get("scenario_id") == "base"}
 
-    # v21 latest team snapshots
+    # Human-readable pick descriptions from pick_assets.json
+    pick_meta = {}
+    pa_path = DATA_DIR / "pick_assets.json"
+    if pa_path.exists():
+        for row in json.loads(pa_path.read_text()):
+            key = (row.get("team"), row.get("draft_year"), row.get("round"), row.get("origin_team"))
+            pick_meta.setdefault(key, row)
+            # Also fallback by (team, year, round)
+            key2 = (row.get("team"), row.get("draft_year"), row.get("round"))
+            pick_meta.setdefault(key2, row)
+
     v21_teams = {}
     as_of_date = ""
     for path in sorted((DATA_DIR / "asset_history" / "v21" / "teams").glob("*.json.gz")):
@@ -130,8 +180,60 @@ def load_inputs():
         "impact_by_id": impact_by_id,
         "impact_by_name": impact_by_name,
         "team_proj": team_proj,
+        "pick_meta": pick_meta,
         "v21_teams": v21_teams,
     }
+
+
+def allocate_roster_minutes(players: list[dict]) -> dict[str, float]:
+    """Fast 240-mpg positional allocator (48 mpg per position) for post-trade role projection."""
+    if not players:
+        return {}
+    # Squared quality weighting keeps starters at 30-35 mpg and prevents 13th-15th men from stealing starter minutes
+    weights = {pos: {} for pos in POSITIONS}
+    for p in players:
+        if p["mpg"] < 6.0 and p["net"] < -1.0:
+            continue
+        q = max(2.0, p["mpg"] * 0.85 + max(-2.5, p["net"]) * 3.0)
+        q2 = q * q
+        for pos in POSITIONS:
+            sh = p["pos_shares"][pos]
+            if sh > 0.03:
+                weights[pos][p["id"]] = sh * q2
+
+    alloc = defaultdict(float)
+    for pos in POSITIONS:
+        tot_w = sum(weights[pos].values())
+        if tot_w <= 1e-6:
+            continue
+        for pid, w in weights[pos].items():
+            alloc[pid] += 48.0 * (w / tot_w)
+
+    out = {}
+    for p in players:
+        raw = alloc.get(p["id"], p["mpg"])
+        blended = 0.50 * raw + 0.50 * p["mpg"]
+        out[p["id"]] = round(max(4.0, min(36.5, blended)), 1)
+    return out
+
+
+def roster_skill_profile(players: list[dict], mpg_map: dict[str, float]) -> dict[str, float]:
+    """Compute minutes-weighted team skill z-score across the 9 skills."""
+    tot_m = sum(mpg_map.get(p["id"], p["mpg"]) for p in players) or 1.0
+    out = {}
+    for sk in SKILLS:
+        out[sk] = sum(p["skill_z"][sk] * mpg_map.get(p["id"], p["mpg"]) for p in players) / tot_m
+    return out
+
+
+def deficit_cost(skill_map: dict[str, float]) -> float:
+    """Deficit-only concave penalty: moving 98th->80th costs 0; fixing a bottom-10 hole pays big."""
+    cost = 0.0
+    for sk in SKILLS:
+        z = skill_map[sk]
+        if z < 0.0:
+            cost += (-z) ** 1.45
+    return cost
 
 
 def build_team_profiles(inp):
@@ -139,7 +241,6 @@ def build_team_profiles(inp):
     team_proj = inp["team_proj"]
     teams = sorted(inp["v21_teams"].keys())
 
-    # Z-score the 9 team skills across all 30 teams
     skill_means = {}
     skill_stds = {}
     for sk in SKILLS:
@@ -149,7 +250,6 @@ def build_team_profiles(inp):
         skill_means[sk] = m
         skill_stds[sk] = math.sqrt(v) if v > 1e-9 else 1.0
 
-    # Also z-score player skills across rotation players (p_mpg >= 12)
     rot_imp = [r for r in inp["impact_by_id"].values() if float(r.get("p_mpg") or 0) >= 12.0]
     p_sk_mean = {}
     p_sk_std = {}
@@ -161,15 +261,11 @@ def build_team_profiles(inp):
         p_sk_std[sk] = math.sqrt(v) if v > 1e-9 else 1.0
 
     profiles = {}
-    all_players = {}
-    all_picks = {}
-
     for t in teams:
         snap = inp["v21_teams"][t]
         tp = team_proj[t]
         tc = inp["team_cap"][t]
 
-        # Build player objects
         players = []
         for a in snap["assets"]:
             if a.get("kind") != "player":
@@ -184,7 +280,7 @@ def build_team_profiles(inp):
             )
             sal27 = float(con.get("sal27") or imp.get("contract_cap_salary") or 0.0)
             if sal27 <= 0.1e6 or con.get("is_two_way"):
-                continue  # skip two-ways / zero-cap-hit rights from trade engine
+                continue
 
             age = float(imp.get("age") or 25.0)
             mpg = float(imp.get("p_mpg") or 10.0)
@@ -211,7 +307,7 @@ def build_team_profiles(inp):
                 "nba_id": nba_id,
                 "name": a["name"],
                 "team": t,
-                "v21": round(val_m, 2),
+                "val": round(val_m, 2),
                 "prod": round(prod_m, 2),
                 "con_adj": round(con_adj_m, 2),
                 "sal27": round(sal27 / 1e6, 2),
@@ -230,7 +326,13 @@ def build_team_profiles(inp):
                 "skill_z": skill_z,
             })
 
-        # Build tradeable picks (exclude season-accrual 8th-year picks & tiny <$4M conditional slivers)
+        players.sort(key=lambda x: -x["val"])
+
+        # Objective team-specific roster-slot shadow price S_slot = mean of #11..#13 players
+        marginal_slice = [max(0.0, p["val"]) for p in players[10:13]]
+        s_slot = round(max(2.5, min(16.0, sum(marginal_slice) / len(marginal_slice))) if marginal_slice else 6.0, 2)
+
+        # Build tradeable picks with clean human-readable labels
         picks = []
         own_2027_first_prob = 0.0
         first_count = 0
@@ -239,7 +341,7 @@ def build_team_profiles(inp):
                 continue
             det = a.get("details") or {}
             if det.get("accrual_weight") is not None:
-                continue  # 8th-year accruing pick is not CBA-tradeable (7-year rule)
+                continue
             val_m = float(a["value"]) / 1e6
             rnd = int(a.get("round") or 2)
             yr = int(a.get("draft_year") or 2027)
@@ -251,25 +353,31 @@ def build_team_profiles(inp):
                 own_2027_first_prob = max(own_2027_first_prob, prob)
             if val_m < 4.0:
                 continue
+            pm = inp["pick_meta"].get((t, yr, rnd, origin)) or inp["pick_meta"].get((t, yr, rnd)) or {}
+            clean_name = format_pick_label(
+                yr, origin, rnd, prob,
+                raw_label=pm.get("label", ""),
+                asset_type=pm.get("asset_type", ""),
+                protection=pm.get("protection", ""),
+            )
             picks.append({
                 "id": a["id"],
-                "name": a["name"],
+                "name": clean_name,
                 "team": t,
                 "origin": origin,
                 "year": yr,
                 "round": rnd,
-                "v21": round(val_m, 2),
+                "val": round(val_m, 2),
                 "prob": round(prob, 3),
                 "slot": round(float(a.get("expected_selection_if_held") or 30.0), 1),
             })
 
-        # Team posture / window classification
         proj_wins = float(tp.get("projected_wins") or 41.0)
         act_wins = int(tp.get("actual_wins") or 0)
         act_losses = int(tp.get("actual_losses") or 0)
         top3 = sorted(players, key=lambda x: x["prod"], reverse=True)[:3]
         star_age = sum(p["age"] for p in top3) / max(1, len(top3))
-        young_val = sum(p["v21"] for p in players if p["age"] <= 23.5 and p["v21"] > 0)
+        young_val = sum(p["val"] for p in players if p["age"] <= 23.5 and p["val"] > 0)
 
         if proj_wins >= 49:
             window = "Contender"
@@ -282,14 +390,16 @@ def build_team_profiles(inp):
         else:
             window = "Retool"
 
-        # Skill deficits (positive = team is below league average -> needs this skill)
         deficits = {
             sk: round(-(float(tp.get(sk) or 0.0) - skill_means[sk]) / skill_stds[sk], 2)
             for sk in SKILLS
         }
         top_needs = [sk for sk, d in sorted(deficits.items(), key=lambda x: -x[1]) if d > 0.25][:3]
 
-        # Positional minutes budget (to identify thin & crowded positions)
+        base_mpg = allocate_roster_minutes(players)
+        base_skills = roster_skill_profile(players, base_mpg)
+        base_deficit_cost = deficit_cost(base_skills)
+
         pos_mins = {pos: 0.0 for pos in POSITIONS}
         for p in players:
             for pos in POSITIONS:
@@ -297,7 +407,6 @@ def build_team_profiles(inp):
         avg_pos = sum(pos_mins.values()) / 5.0 if sum(pos_mins.values()) > 0 else 48.0
         pos_need = {pos: round((avg_pos - pos_mins[pos]) / 18.0, 2) for pos in POSITIONS}
 
-        # Cap stress
         active_sal = tc["active_salary"] / 1e6
         tax_line = thresholds["tax"] / 1e6
         apron1_line = thresholds["apron1"] / 1e6
@@ -305,30 +414,27 @@ def build_team_profiles(inp):
         tax_over = round(active_sal - tax_line, 2)
         apron1_room = round(apron1_line - active_sal, 2)
         hard_cap_m = round(tc["hard_cap"] / 1e6, 2) if tc["hard_cap"] else None
-        # Heuristic: CLE-like hard cap if within $1M of apron1 and over tax
         if hard_cap_m is None and 0.0 <= apron1_room <= 1.0 and tax_over > 5.0:
             hard_cap_m = round(apron1_line, 2)
         committed28 = round(sum(p["guaranteed28"] for p in players), 2)
 
-        # Tag each player's availability role
         for p in players:
-            is_rookie_gem = p["yoe"] == 0 and p["v21"] >= 45.0
-            is_young_star = (p["age"] <= 21.8 and p["v21"] >= 62.0) or (p["age"] <= 23.8 and p["v21"] >= 90.0)
+            is_rookie_gem = p["yoe"] == 0 and p["val"] >= 45.0
+            is_young_star = (p["age"] <= 21.8 and p["val"] >= 62.0) or (p["age"] <= 23.8 and p["val"] >= 90.0)
             is_young_allstar = p["age"] <= 26.0 and p["prod"] >= 120.0
-            is_contender_mvp = window in ("Contender", "Playoff Push") and p["net"] >= 3.0 and p["v21"] >= 90.0
-            is_franchise = p["v21"] >= 150.0 or (p["age"] <= 25.5 and p["v21"] >= 115.0)
+            is_contender_mvp = window in ("Contender", "Playoff Push") and p["net"] >= 3.0 and p["val"] >= 90.0
+            is_franchise = p["val"] >= 150.0 or (p["age"] <= 25.5 and p["val"] >= 115.0)
             if is_rookie_gem or is_young_star or is_young_allstar or is_contender_mvp or is_franchise:
                 p["role"] = "untouchable"
-            elif p["v21"] >= 70.0 or (p["prod"] >= 80.0 and p["net"] >= 1.2):
+            elif p["val"] >= 70.0 or (p["prod"] >= 80.0 and p["net"] >= 1.2):
                 p["role"] = "core"
-            elif p["v21"] >= 20.0 or p["mpg"] >= 19.0:
+            elif p["val"] >= 20.0 or p["mpg"] >= 19.0:
                 p["role"] = "tradable"
             elif p["sal27"] <= 3.6:
                 p["role"] = "min_filler"
             else:
                 p["role"] = "filler"
 
-            # Mark positional/window surplus (makes them easier to move)
             p["surplus"] = (
                 (pos_need[p["pos"]] < -0.35 and p["role"] != "untouchable")
                 or (window in ("Rebuild", "Retool") and p["age"] >= 27.5 and p["sal27"] >= 15.0)
@@ -348,24 +454,25 @@ def build_team_profiles(inp):
             "apron1_room": apron1_room,
             "apron2_room": round(apron2_line - active_sal, 2),
             "hard_cap": hard_cap_m,
+            "exceptions": tc["exceptions"],
             "committed28": committed28,
+            "s_slot": s_slot,
             "first_count": first_count,
             "own_2027_first_prob": round(own_2027_first_prob, 2),
             "deficits": deficits,
             "top_needs": top_needs,
             "top_need_labels": [SKILL_LABELS[s] for s in top_needs],
+            "base_skills": base_skills,
+            "base_deficit_cost": base_deficit_cost,
             "pos_need": pos_need,
-            "players": sorted(players, key=lambda x: -x["v21"]),
-            "picks": sorted(picks, key=lambda x: -x["v21"]),
+            "players": players,
+            "picks": sorted(picks, key=lambda x: -x["val"]),
         }
-        all_players[t] = profiles[t]["players"]
-        all_picks[t] = profiles[t]["picks"]
-
     return profiles
 
 
 def check_cba_legal(prof, out_players, in_players, thresholds):
-    """Exact 2023 CBA salary matching & hard-cap legality check (in $M)."""
+    """Exact 2023 CBA salary matching, hard-cap, and exception/TPE absorption check (in $M)."""
     cap = thresholds["cap"] / 1e6
     apron1 = thresholds["apron1"] / 1e6
     apron2 = thresholds["apron2"] / 1e6
@@ -375,33 +482,39 @@ def check_cba_legal(prof, out_players, in_players, thresholds):
     active = prof["active_salary"]
     new_sal = active - out_sal + in_sal
 
-    # Roster spot sanity
     if abs(len(in_players) - len(out_players)) > 2:
         return False, "roster_delta"
 
-    # Hard cap check
     if prof["hard_cap"] is not None and new_sal > prof["hard_cap"] + 0.05:
         return False, "hard_cap"
 
-    # Under salary cap after trade
     if new_sal <= cap + 0.05:
-        return True, "cap_space"
+        return True, "Cap Space"
 
-    # 2nd apron team
     if active > apron2 + 0.05:
         if len(out_players) > 1:
             return False, "apron2_no_aggregation"
         if in_sal > out_sal + 0.05:
             return False, "apron2_100pct"
-        return True, "apron2_legal"
+        return True, "2nd Apron Match"
 
-    # 1st apron team
     if active > apron1 + 0.05:
         if in_sal > out_sal + 0.05:
             return False, "apron1_100pct"
-        return True, "apron1_legal"
+        return True, "1st Apron Match"
 
-    # Non-apron over-cap team: 2023 CBA expanded matching
+    # Non-apron over-cap: check if single incoming player fits into an unused MLE/Room/BAE/TPE
+    if not out_players and len(in_players) == 1 and new_sal <= apron1 + 0.05:
+        p_sal = in_players[0]["sal27"]
+        for ex_name, ex_amt in prof["exceptions"]:
+            if p_sal <= ex_amt + 0.1:
+                return True, f"Absorbs into {ex_name}"
+        return False, "no_matching_exception"
+
+    if not out_players and len(in_players) > 1:
+        return False, "cannot_aggregate_exception"
+
+    # Standard 2023 CBA non-apron matching
     if out_sal <= 7.5:
         max_in = 2.0 * out_sal + 0.25
     elif out_sal <= 29.0:
@@ -409,23 +522,30 @@ def check_cba_legal(prof, out_players, in_players, thresholds):
     else:
         max_in = 1.25 * out_sal + 0.25
 
-    if in_sal > max_in + 0.05:
-        return False, "matching_exceeded"
-    # Using expanded (>100%) matching cannot push team over 1st apron
-    if in_sal > out_sal + 0.05 and new_sal > apron1 + 0.05:
-        return False, "triggers_apron1"
-    return True, "standard_matching"
+    if in_sal <= max_in + 0.05:
+        if in_sal > out_sal + 0.05 and new_sal > apron1 + 0.05:
+            return False, "triggers_apron1"
+        return True, "Standard Match"
+
+    # Also allow absorbing one incoming player into an exception while matching the rest
+    if len(in_players) >= 2 and new_sal <= apron1 + 0.05 and prof["exceptions"]:
+        best_ex_name, best_ex_amt = prof["exceptions"][0]
+        for idx, p in enumerate(in_players):
+            if p["sal27"] <= best_ex_amt + 0.1:
+                rem_in = in_sal - p["sal27"]
+                if rem_in <= max_in + 0.05:
+                    return True, f"Match + {best_ex_name}"
+
+    return False, "matching_exceeded"
 
 
 def player_fit_for_team(prof, p):
-    """Score how well player p addresses team prof's on-court & window needs (in $M-equivalent utility)."""
-    # 9-skill alignment against team deficits
-    sk_dot = sum(prof["deficits"][sk] * p["skill_z"][sk] for sk in SKILLS) / 3.0
+    """Fast heuristic fit for building the sparse desire graph."""
+    sk_dot = sum(max(0.0, prof["deficits"][sk]) * p["skill_z"][sk] for sk in SKILLS) / 3.0
     pos_fit = prof["pos_need"][p["pos"]] * 4.0
     mpg_scale = min(1.15, max(0.35, p["mpg"] / 28.0))
     synergy = (sk_dot * 4.5 + pos_fit) * mpg_scale
 
-    # Window alignment
     win = prof["window"]
     win_bonus = 0.0
     if win in ("Contender", "Playoff Push"):
@@ -433,11 +553,11 @@ def player_fit_for_team(prof, p):
         if p["age"] <= 21.5 and p["net"] < -0.5:
             win_bonus -= 6.0
     elif win in ("Rebuild", "Ascending Core"):
-        if p["age"] <= 25.5 and p["v21"] >= 30.0:
+        if p["age"] <= 25.5 and p["val"] >= 28.0:
             win_bonus += 8.0 + max(0.0, (25.5 - p["age"]) * 1.8)
         elif p["age"] >= 29.0:
             win_bonus -= 9.0
-    else:  # Retool
+    else:
         win_bonus += p["net"] * 3.0
         if p["age"] <= 26.5:
             win_bonus += 3.0
@@ -445,56 +565,83 @@ def player_fit_for_team(prof, p):
     return synergy + win_bonus
 
 
-def score_team_utility(prof, out_players, in_players, out_picks, in_picks, thresholds):
-    """Compute non-zero-sum GM utility (in $M equivalents) + human-readable GM reasons."""
+def score_team_utility(prof, out_players, in_players, out_picks, in_picks, thresholds, cba_method=""):
+    """Compute non-zero-sum GM utility with S_slot displacement, post-trade role minutes, and deficit-only skill synergy."""
     tax_line = thresholds["tax"] / 1e6
     apron1_line = thresholds["apron1"] / 1e6
 
-    raw_v21 = (
-        sum(p["v21"] for p in in_players)
-        + sum(k["v21"] for k in in_picks)
-        - sum(p["v21"] for p in out_players)
-        - sum(k["v21"] for k in out_picks)
+    raw_val = (
+        sum(p["val"] for p in in_players)
+        + sum(k["val"] for k in in_picks)
+        - sum(p["val"] for p in out_players)
+        - sum(k["val"] for k in out_picks)
     )
 
-    # 1. On-court synergy & positional fit delta
-    synergy_in = sum(player_fit_for_team(prof, p) for p in in_players)
-    synergy_out = sum(player_fit_for_team(prof, p) for p in out_players)
-    # Discount losing a surplus/crowded player
-    surplus_relief = sum(5.0 for p in out_players if p["surplus"])
-    synergy_delta = (synergy_in - synergy_out) * 0.65 + surplus_relief
+    # 1. Objective Roster-Slot Opportunity Cost (S_slot):
+    # Extra players (1.0) and 2nd-round picks (0.65) consume scarce rotation/roster slots;
+    # 1st-round picks are high-leverage future currency (0.0 current slot penalty).
+    def slot_weight_assets(ps, ks):
+        return len(ps) + sum(0.65 for k in ks if k["round"] == 2)
 
-    # 2. Pick vs. Player window alignment
+    slot_delta = slot_weight_assets(out_players, out_picks) - slot_weight_assets(in_players, in_picks)
+    slot_utility = max(-18.0, min(18.0, slot_delta * prof["s_slot"] * 0.55))
+
+    # 2. Post-Trade Minutes / Role Reallocation & Deficit-Only Skill Synergy
+    out_ids = {p["id"] for p in out_players}
+    post_roster = [p for p in prof["players"] if p["id"] not in out_ids] + list(in_players)
+    post_mpg = allocate_roster_minutes(post_roster)
+    post_skills = roster_skill_profile(post_roster, post_mpg)
+    post_deficit_cost = deficit_cost(post_skills)
+
+    # Positive = reduced team skill deficits; Negative = worsened an existing weakness (e.g. losing only passer!)
+    skill_synergy = (prof["base_deficit_cost"] - post_deficit_cost) * 18.0
+
+    # Role-upgrade bonus/penalty for incoming players gaining or losing minutes on the new team
+    role_mpg_delta = 0.0
+    in_role_notes = {}
+    for p in in_players:
+        new_m = post_mpg.get(p["id"], p["mpg"])
+        diff = new_m - p["mpg"]
+        in_role_notes[p["id"]] = new_m
+        if p["val"] > 0 and abs(diff) >= 2.5:
+            # Upward role unlocks untapped production; downward role compresses it
+            role_mpg_delta += max(-12.0, min(14.0, (diff / max(12.0, p["mpg"])) * min(p["prod"], 70.0) * 0.35))
+
+    # Surplus/crowding relief for moving redundant players
+    surplus_relief = sum(4.5 for p in out_players if p["surplus"])
+    synergy_total = skill_synergy + role_mpg_delta + surplus_relief
+
+    # 3. Window Alignment (pick vs. player & win-now impact)
     win = prof["window"]
-    pick_in_val = sum(k["v21"] for k in in_picks)
-    pick_out_val = sum(k["v21"] for k in out_picks)
+    pick_in_val = sum(k["val"] for k in in_picks)
+    pick_out_val = sum(k["val"] for k in out_picks)
     window_delta = 0.0
+    net_delta = sum(p["net"] * min(1.1, post_mpg.get(p["id"], p["mpg"]) / 28.0) for p in in_players) - sum(
+        p["net"] * min(1.1, p["mpg"] / 28.0) for p in out_players
+    )
     if win in ("Contender", "Playoff Push"):
-        # Contenders gladly trade picks for immediate +Net impact
-        net_delta = sum(p["net"] * min(1.0, p["mpg"] / 28.0) for p in in_players) - sum(
-            p["net"] * min(1.0, p["mpg"] / 28.0) for p in out_players
-        )
-        window_delta += net_delta * 4.5 + (pick_out_val - pick_in_val) * 0.12
+        window_delta += net_delta * 5.0 + (pick_out_val - pick_in_val) * 0.12
     elif win in ("Rebuild", "Ascending Core"):
-        window_delta += (pick_in_val - pick_out_val) * 0.12
-        # Shedding expensive veteran contracts (>27yo, >$25M)
+        window_delta += (pick_in_val - pick_out_val) * 0.14
         for p in out_players:
-            if p["age"] >= 27.0 and p["sal27"] >= 25.0 and p["con_adj"] < -35.0:
+            if p["age"] >= 27.0 and p["sal27"] >= 22.0 and p["con_adj"] < -30.0:
                 window_delta += 10.0
-    else:  # Retool
-        # Retooling teams with zero picks love getting picks + younger rotation pieces
+        for p in in_players:
+            if p["age"] >= 29.0 and not p["expiring"]:
+                window_delta -= 8.0
+    else:
         if prof["first_count"] <= 4:
-            window_delta += (pick_in_val - pick_out_val) * 0.14
+            window_delta += (pick_in_val - pick_out_val) * 0.15
 
-    # 3. Own-pick return bonus (Stepien unlock + tank/pivot insurance)
+    # 4. Own-Pick Return Premium (Stepien unlock + pivot insurance)
     own_pick_bonus = 0.0
     returned_own = []
     for k in in_picks:
         if k["origin"] == prof["team"]:
-            own_pick_bonus += k["v21"] * (0.35 if k["round"] == 1 else 0.18)
-            returned_own.append(f"{k['year']} own Rd {k['round']}")
+            own_pick_bonus += k["val"] * (0.35 if k["round"] == 1 else 0.18)
+            returned_own.append(f"{k['year']} own {'1st' if k['round'] == 1 else '2nd'}")
 
-    # 4. Multi-year Cap & Tax utility
+    # 5. Multi-Year Cap & Tax Utility
     out_sal = sum(p["sal27"] for p in out_players)
     in_sal = sum(p["sal27"] for p in in_players)
     sal_delta = in_sal - out_sal
@@ -511,148 +658,162 @@ def score_team_utility(prof, out_players, in_players, out_picks, in_picks, thres
     if unlocks_apron:
         cap_delta += 11.0
 
-    # Multi-year 2027-28 guaranteed salary relief for tight teams or cap-space preservation
     g28_delta = sum(p["guaranteed28"] for p in in_players) - sum(p["guaranteed28"] for p in out_players)
     if prof["committed28"] >= 165.0 and g28_delta < -4.0:
         cap_delta += min(14.0, -g28_delta * 0.45)
     elif prof["committed28"] <= 135.0 and g28_delta > 12.0:
-        # Cap-space teams (like BKN) pay a mild opportunity cost for eating 2027 cap space
         cap_delta -= min(10.0, (g28_delta - 10.0) * 0.35)
 
-    # 5. Consolidation bonus (turning 2+ players/picks into a single stronger starter)
-    consolidation = 0.0
-    best_in = max((p["net"] for p in in_players), default=-5.0)
-    best_out = max((p["net"] for p in out_players), default=-5.0)
-    out_count = len(out_players) + len(out_picks)
-    if best_in >= best_out + 0.6 and best_in >= 1.2 and out_count >= 2 and len(in_players) == 1:
-        consolidation += 10.0 if prof["first_count"] >= 7 else 6.0
+    # Effective tradeable value includes objective roster-slot displacement
+    slot_adjusted_val = raw_val + slot_utility
+    total_u = 0.72 * slot_adjusted_val + synergy_total + window_delta + own_pick_bonus + cap_delta
 
-    # Total non-zero-sum GM utility
-    total_u = 0.72 * raw_v21 + synergy_delta + window_delta + own_pick_bonus + cap_delta + consolidation
-
-    # Build crisp GM pitch reasons
+    # Crisp GM reasons
     reasons = []
     if ducks_tax:
         reasons.append(f"Ducks luxury tax (${new_sal:.1f}M vs ${tax_line:.1f}M)")
     if unlocks_apron:
         reasons.append(f"Unlocks ${apron1_line - new_sal:.1f}M under 1st apron")
+    if "Absorbs into" in cba_method or "Match +" in cba_method:
+        reasons.append(cba_method)
     if returned_own:
         reasons.append(f"Regains {', '.join(returned_own)}")
-    if consolidation >= 6.0 and in_players:
-        top_in = max(in_players, key=lambda x: x["net"])
-        reasons.append(f"Consolidates into {top_in['name']} ({top_in['net']:+.1f} Net) without losing core")
-    if synergy_delta >= 4.0 and in_players:
-        # Find top addressed team skill
-        best_sk = max(
-            SKILLS,
-            key=lambda sk: prof["deficits"][sk]
-            * (sum(p["skill_z"][sk] for p in in_players) - sum(p["skill_z"][sk] for p in out_players)),
-        )
-        if prof["deficits"][best_sk] > 0.15:
-            reasons.append(f"Upgrades {SKILL_LABELS[best_sk]}")
+    if slot_utility >= 8.0 and in_players:
+        top_in = max(in_players, key=lambda x: x["val"])
+        reasons.append(f"Consolidates into {top_in['name']} (frees roster slots)")
+    # Highlight meaningful role unlock
+    for p in in_players:
+        nm_mpg = in_role_notes.get(p["id"], p["mpg"])
+        if nm_mpg >= p["mpg"] + 3.5 and p["val"] >= 20.0:
+            reasons.append(f"Expanded role for {p['name']} ({p['mpg']:.0f}→{nm_mpg:.0f} mpg)")
+            break
+    if skill_synergy >= 3.5:
+        best_sk = max(SKILLS, key=lambda sk: (max(0.0, -prof["base_skills"][sk]) - max(0.0, -post_skills[sk])))
+        if prof["base_skills"][best_sk] < -0.1:
+            reasons.append(f"Fixes {SKILL_LABELS[best_sk]} deficit")
     if g28_delta <= -8.0 and not ducks_tax:
         reasons.append(f"Clears ${-g28_delta:.1f}M in 2027-28 salary")
-    if raw_v21 >= 10.0:
-        reasons.append(f"+${raw_v21:.1f}M net v21 asset gain")
+    if raw_val >= 10.0 and len(reasons) < 3:
+        reasons.append(f"+${raw_val:.1f}M net asset value")
     if not reasons:
         reasons.append("Balanced fit and asset return")
 
     return {
         "utility": round(total_u, 1),
-        "v21_net": round(raw_v21, 1),
-        "synergy": round(synergy_delta, 1),
+        "val_net": round(raw_val, 1),
+        "slot_adj_net": round(slot_adjusted_val, 1),
+        "slot_utility": round(slot_utility, 1),
+        "synergy": round(synergy_total, 1),
         "cap_utility": round(cap_delta, 1),
-        "own_pick_bonus": round(own_pick_bonus, 1),
         "sal_delta": round(sal_delta, 2),
         "new_salary": round(new_sal, 2),
         "ducks_tax": ducks_tax,
+        "cba_method": cba_method,
+        "in_role_mpg": in_role_notes,
         "reasons": reasons[:3],
     }
 
 
-def select_picks_to_balance(sender_prof, receiver_team, target_val, max_picks=2, used_ids=()):
-    """Choose 0..max_picks from sender_prof to approximate target_val ($M), preferring receiver's own picks."""
+def select_picks_to_balance(sender_prof, receiver_prof, target_val, max_picks=2, used_ids=()):
+    """Choose 0..max_picks from sender to approximate target_val, accounting for receiver's S_slot on 2nds."""
     if target_val <= 8.0:
         return []
+    receiver_team = receiver_prof["team"]
+    rec_slot = receiver_prof["s_slot"]
     avail = [k for k in sender_prof["picks"] if k["id"] not in used_ids]
-    # Prefer returning receiver's own origin picks first, then closest single/pair
+
+    def eff_val(k):
+        # Account for receiver's roster-slot cost on 2nd-round picks & own-pick return bonus
+        slot_cost = 0.85 * rec_slot if k["round"] == 2 else 0.5 * rec_slot
+        own_mult = 1.30 if k["origin"] == receiver_team else 1.0
+        return max(2.0, (k["val"] - slot_cost * 0.5) * own_mult)
+
     best_combo = []
     best_err = abs(target_val)
-
-    # Single pick candidates
     for k in avail:
-        eff = k["v21"] * (1.25 if k["origin"] == receiver_team else 1.0)
-        err = abs(target_val - eff) - (6.0 if k["origin"] == receiver_team else 0.0)
-        if err < best_err and k["v21"] <= target_val + 22.0:
+        ev = eff_val(k)
+        err = abs(target_val - ev) - (6.0 if k["origin"] == receiver_team else 0.0)
+        if err < best_err and k["val"] <= target_val + 22.0:
             best_err = err
             best_combo = [k]
 
-    # Pair of picks if needed
     if max_picks >= 2 and target_val >= 28.0:
         top_avail = sorted(
             avail,
-            key=lambda k: (k["origin"] != receiver_team, abs(k["v21"] - target_val * 0.55)),
+            key=lambda k: (k["origin"] != receiver_team, k["round"] == 2, abs(eff_val(k) - target_val * 0.55)),
         )[:12]
         for i in range(len(top_avail)):
             for j in range(i + 1, len(top_avail)):
                 a, b = top_avail[i], top_avail[j]
                 if a["year"] == b["year"] and a["round"] == 1 and b["round"] == 1:
                     continue
-                eff = a["v21"] * (1.25 if a["origin"] == receiver_team else 1.0) + b["v21"] * (
-                    1.25 if b["origin"] == receiver_team else 1.0
-                )
+                ev = eff_val(a) + eff_val(b)
                 own_boost = 7.0 if (a["origin"] == receiver_team or b["origin"] == receiver_team) else 0.0
-                err = abs(target_val - eff) - own_boost
-                if err < best_err and (a["v21"] + b["v21"]) <= target_val + 24.0:
+                err = abs(target_val - ev) - own_boost
+                if err < best_err and (a["val"] + b["val"]) <= target_val + 26.0:
                     best_err = err
                     best_combo = [a, b]
-
     return best_combo
 
 
-def find_salary_matchers(prof, target_sal, exclude_ids=(), max_players=2, allow_core=False):
-    """Find 1-2 tradable/filler players from prof whose combined salary is close to target_sal."""
+def find_salary_matchers(prof, target_sal, exclude_ids=(), max_players=2, allow_core=False, prefer_expiring=False):
     allowed_roles = {"tradable", "filler", "min_filler"} | ({"core"} if allow_core else set())
     pool = [p for p in prof["players"] if p["id"] not in exclude_ids and p["role"] in allowed_roles]
     candidates = []
 
-    # 1-player matches
     for p in pool:
         if abs(p["sal27"] - target_sal) <= max(7.5, target_sal * 0.45):
-            candidates.append(([p], abs(p["sal27"] - target_sal) + (12.0 if p["role"] == "core" else 0.0)))
+            pen = (12.0 if p["role"] == "core" else 0.0) + (-4.0 if prefer_expiring and p["expiring"] else 0.0)
+            candidates.append(([p], abs(p["sal27"] - target_sal) + pen))
 
-    # 2-player matches
     if max_players >= 2:
-        small_pool = sorted(pool, key=lambda p: (p["role"] == "core", abs(p["sal27"] - target_sal * 0.5)))[:10]
+        small_pool = sorted(
+            pool,
+            key=lambda p: (p["role"] == "core", not (prefer_expiring and p["expiring"]), abs(p["sal27"] - target_sal * 0.5)),
+        )[:10]
         for i in range(len(small_pool)):
             for j in range(i + 1, len(small_pool)):
                 a, b = small_pool[i], small_pool[j]
                 s = a["sal27"] + b["sal27"]
                 if abs(s - target_sal) <= max(7.0, target_sal * 0.35):
                     pen = 3.0 + (12.0 if a["role"] == "core" or b["role"] == "core" else 0.0)
+                    if prefer_expiring and a["expiring"] and b["expiring"]:
+                        pen -= 4.0
                     candidates.append(([a, b], abs(s - target_sal) + pen))
 
     candidates.sort(key=lambda x: x[1])
-    return [c[0] for c in candidates[:6]]
+    return [c[0] for c in candidates[:5]]
+
+
+def classify_archetype(kind, legs, t_scores):
+    if kind == "3-team":
+        return "3-Team"
+    teams = list(legs.keys())
+    if any(t_scores[t]["ducks_tax"] or (t_scores[t]["sal_delta"] <= -4.5 and not legs[t]["in_players"]) for t in teams):
+        return "Cap / Tax Relief"
+    for t in teams:
+        out_p_val = sum(max(0.0, p["val"]) for p in legs[t]["out_players"])
+        out_k_val = sum(k["val"] for k in legs[t]["out_picks"])
+        if out_k_val >= 18.0 and (out_k_val >= out_p_val * 0.80 or not legs[t]["out_players"]):
+            return "Buyer / Seller"
+    return "Challenge Swap"
 
 
 def generate_trades(profiles, thresholds):
     teams = sorted(profiles.keys())
 
-    # Step 1: Build directed desire graph (A wants player p from B)
-    desires = defaultdict(list)  # team A -> list of (fit_score, team B, player p)
+    desires = defaultdict(list)
     for a in teams:
         pa = profiles[a]
         for b in teams:
             if a == b:
                 continue
             for p in profiles[b]["players"]:
-                if p["role"] == "untouchable" or p["v21"] < 18.0 or p["mpg"] < 16.0:
+                if p["role"] == "untouchable" or p["val"] < 18.0 or p["mpg"] < 15.0:
                     continue
                 fit = player_fit_for_team(pa, p)
-                # Slight bonus if B has positional/cap/window motivation to move p
                 avail_boost = 5.0 if p["surplus"] else 0.0
-                score = fit + avail_boost + min(12.0, p["v21"] * 0.08)
+                score = fit + avail_boost + min(12.0, p["val"] * 0.08)
                 if score >= 8.0:
                     desires[a].append((score, b, p))
         desires[a].sort(key=lambda x: -x[0])
@@ -661,43 +822,38 @@ def generate_trades(profiles, thresholds):
     raw_deals = []
 
     def package_deal(kind, legs, shakeup=False):
-        """Validate CBA legality and non-zero-sum utility across all participating teams.
-
-        legs: dict[team] -> dict(out_players, in_players, out_picks, in_picks)
-        """
         t_scores = {}
         for t, leg in legs.items():
-            legal, reason = check_cba_legal(profiles[t], leg["out_players"], leg["in_players"], thresholds)
+            legal, cba_method = check_cba_legal(profiles[t], leg["out_players"], leg["in_players"], thresholds)
             if not legal:
                 return None
             sc = score_team_utility(
-                profiles[t], leg["out_players"], leg["in_players"], leg["out_picks"], leg["in_picks"], thresholds
+                profiles[t], leg["out_players"], leg["in_players"], leg["out_picks"], leg["in_picks"], thresholds, cba_method
             )
-            # Fairness guardrail: no team takes a massive raw v21 bath
-            if sc["v21_net"] < -28.0:
+            # Fairness guardrail on slot-adjusted asset value
+            if sc["slot_adj_net"] < -28.0 or sc["val_net"] < -35.0:
                 return None
-            if sc["utility"] < (6.5 if kind == "2-team" else 7.5):
+            if sc["utility"] < (3.5 if kind == "2-team" else 4.5):
                 return None
             t_scores[t] = sc
 
+        archetype = classify_archetype(kind, legs, t_scores)
         min_u = min(sc["utility"] for sc in t_scores.values())
         avg_u = sum(sc["utility"] for sc in t_scores.values()) / len(t_scores)
         team_list = sorted(legs.keys())
-        core_sig = (
-            kind,
-            tuple(team_list),
-            tuple(
-                sorted(
-                    f"{t}:{max(leg['in_players'], key=lambda x: x['v21'])['name']}"
-                    for t, leg in legs.items()
-                    if leg["in_players"]
-                )
-            ),
-        )
-        if not core_sig[2]:
-            return None
 
-        # Format transfers cleanly for UI + Trade Machine preload
+        headliners = []
+        for t in team_list:
+            if legs[t]["in_players"]:
+                top_p = max(legs[t]["in_players"], key=lambda x: x["val"])
+                headliners.append(f"{t}:{top_p['name']}")
+            elif legs[t]["in_picks"]:
+                top_k = max(legs[t]["in_picks"], key=lambda x: x["val"])
+                headliners.append(f"{t}:{top_k['name']}")
+        if not headliners:
+            return None
+        core_sig = (kind, tuple(team_list), tuple(sorted(headliners)))
+
         sides = {}
         for t in team_list:
             leg = legs[t]
@@ -706,40 +862,55 @@ def generate_trades(profiles, thresholds):
                 "team": t,
                 "window": profiles[t]["window"],
                 "in_players": [
-                    {"id": p["id"], "nba_id": p["nba_id"], "name": p["name"], "from": p["team"], "v21": p["v21"], "sal27": p["sal27"], "age": p["age"], "net": p["net"]}
+                    {
+                        "id": p["id"],
+                        "nba_id": p["nba_id"],
+                        "name": p["name"],
+                        "from": p["team"],
+                        "val": p["val"],
+                        "sal27": p["sal27"],
+                        "age": p["age"],
+                        "net": p["net"],
+                        "mpg": p["mpg"],
+                        "proj_mpg": sc["in_role_mpg"].get(p["id"], p["mpg"]),
+                    }
                     for p in leg["in_players"]
                 ],
                 "out_players": [
-                    {"id": p["id"], "nba_id": p["nba_id"], "name": p["name"], "v21": p["v21"], "sal27": p["sal27"]}
+                    {"id": p["id"], "nba_id": p["nba_id"], "name": p["name"], "val": p["val"], "sal27": p["sal27"]}
                     for p in leg["out_players"]
                 ],
                 "in_picks": [
-                    {"id": k["id"], "name": k["name"], "from": k["team"], "origin": k["origin"], "year": k["year"], "round": k["round"], "v21": k["v21"]}
+                    {"id": k["id"], "name": k["name"], "from": k["team"], "origin": k["origin"], "year": k["year"], "round": k["round"], "val": k["val"]}
                     for k in leg["in_picks"]
                 ],
                 "out_picks": [
-                    {"id": k["id"], "name": k["name"], "origin": k["origin"], "year": k["year"], "round": k["round"], "v21": k["v21"]}
+                    {"id": k["id"], "name": k["name"], "origin": k["origin"], "year": k["year"], "round": k["round"], "val": k["val"]}
                     for k in leg["out_picks"]
                 ],
-                "v21_net": sc["v21_net"],
+                "val_net": sc["val_net"],
+                "slot_adj_net": sc["slot_adj_net"],
                 "utility": sc["utility"],
                 "sal_delta": sc["sal_delta"],
                 "new_salary": sc["new_salary"],
                 "ducks_tax": sc["ducks_tax"],
+                "cba_method": sc["cba_method"],
                 "reasons": sc["reasons"],
             }
 
-        # Headline
         headline_parts = []
         for t in team_list:
-            top_in = sorted(legs[t]["in_players"], key=lambda x: -x["v21"])
+            top_in = sorted(legs[t]["in_players"], key=lambda x: -x["val"])
             if top_in:
                 headline_parts.append(f"{top_in[0]['name']} → {t}")
+            elif legs[t]["in_picks"]:
+                headline_parts.append(f"{legs[t]['in_picks'][0]['name']} → {t}")
         headline = " · ".join(headline_parts[:3])
 
         return {
             "id": f"{kind}_{'_'.join(team_list)}_{abs(hash(core_sig)) % 1000000}",
             "kind": kind,
+            "archetype": archetype,
             "shakeup": shakeup,
             "teams": team_list,
             "headline": headline,
@@ -749,36 +920,92 @@ def generate_trades(profiles, thresholds):
             "sides": sides,
         }
 
-    # Step 2: Generate 2-Team Deals
+    # --- Archetype 1 & 4: 2-Team Buyer/Seller (Picks + Expiring/Exception) AND Challenge Swaps ---
     seen_2 = set()
     for a in teams:
+        pa = profiles[a]
         for _, b, p_b in desires[a][:10]:
             pair_key = (a, b, p_b["id"])
             if pair_key in seen_2:
                 continue
             seen_2.add(pair_key)
 
-            # Try matching p_b with 1-2 players from A + picks
-            for allow_core in (False, True):
-                matchers = find_salary_matchers(profiles[a], p_b["sal27"], max_players=2, allow_core=allow_core)
-                for a_out in matchers[:3]:
-                    gap = p_b["v21"] - sum(p["v21"] for p in a_out)
-                    a_picks, b_picks = [], []
-                    if gap > 10.0:
-                        a_picks = select_picks_to_balance(profiles[a], b, gap, max_picks=2)
-                    elif gap < -10.0:
-                        b_picks = select_picks_to_balance(profiles[b], a, -gap, max_picks=2)
-
+            # 1A. Pure Exception / Cap-Space Absorption (Buyer sends picks only, no players out!)
+            if p_b["sal27"] <= 16.8:
+                a_picks = select_picks_to_balance(pa, profiles[b], p_b["val"], max_picks=2)
+                if a_picks:
                     legs = {
-                        a: {"out_players": a_out, "in_players": [p_b], "out_picks": a_picks, "in_picks": b_picks},
-                        b: {"out_players": [p_b], "in_players": a_out, "out_picks": b_picks, "in_picks": a_picks},
+                        a: {"out_players": [], "in_players": [p_b], "out_picks": a_picks, "in_picks": []},
+                        b: {"out_players": [p_b], "in_players": [], "out_picks": [], "in_picks": a_picks},
                     }
-                    is_shakeup = (p_b["role"] == "core") or any(p["role"] == "core" for p in a_out)
-                    deal = package_deal("2-team", legs, shakeup=is_shakeup)
+                    deal = package_deal("2-team", legs, shakeup=(p_b["role"] == "core"))
                     if deal:
                         raw_deals.append(deal)
 
-    # Step 3: Generate 3-Team Coincidence-of-Wants Cycles (A gets p_B from B, B gets p_C from C, C gets matchers+picks from A and/or B)
+            # 1B. Buyer (Expiring/Filler Matching Salary + Picks) -> Seller
+            exp_matchers = find_salary_matchers(pa, p_b["sal27"], max_players=2, allow_core=False, prefer_expiring=True)
+            for a_out in exp_matchers[:3]:
+                gap = p_b["val"] - sum(p["val"] for p in a_out)
+                a_picks = select_picks_to_balance(pa, profiles[b], gap, max_picks=2) if gap > 10.0 else []
+                b_picks = select_picks_to_balance(profiles[b], pa, -gap, max_picks=2) if gap < -10.0 else []
+                legs = {
+                    a: {"out_players": a_out, "in_players": [p_b], "out_picks": a_picks, "in_picks": b_picks},
+                    b: {"out_players": [p_b], "in_players": a_out, "out_picks": b_picks, "in_picks": a_picks},
+                }
+                deal = package_deal("2-team", legs, shakeup=(p_b["role"] == "core"))
+                if deal:
+                    raw_deals.append(deal)
+
+            # 1C. Challenge Swap (Core-for-Core or Starter-for-Starter)
+            core_matchers = find_salary_matchers(pa, p_b["sal27"], max_players=1, allow_core=True, prefer_expiring=False)
+            for a_out in core_matchers[:2]:
+                if a_out[0]["role"] != "core":
+                    continue
+                gap = p_b["val"] - a_out[0]["val"]
+                a_picks = select_picks_to_balance(pa, profiles[b], gap, max_picks=2) if gap > 12.0 else []
+                b_picks = select_picks_to_balance(profiles[b], pa, -gap, max_picks=2) if gap < -12.0 else []
+                legs = {
+                    a: {"out_players": a_out, "in_players": [p_b], "out_picks": a_picks, "in_picks": b_picks},
+                    b: {"out_players": [p_b], "in_players": a_out, "out_picks": b_picks, "in_picks": a_picks},
+                }
+                deal = package_deal("2-team", legs, shakeup=True)
+                if deal:
+                    raw_deals.append(deal)
+
+    # --- Archetype 2: Explicit Cap / Tax Relief Deals ---
+    tax_teams = [t for t in teams if profiles[t]["tax_over"] > 1.5 or profiles[t]["apron1_room"] < 4.0]
+    absorbers = [t for t in teams if profiles[t]["tax_over"] < -10.0]
+    for seller in tax_teams:
+        ps = profiles[seller]
+        candidates = [
+            p for p in ps["players"]
+            if p["role"] in ("tradable", "filler", "core") and 4.5 <= p["sal27"] <= 22.0 and p["val"] <= 45.0
+        ]
+        for p in sorted(candidates, key=lambda x: x["val"])[:5]:
+            for buyer in absorbers:
+                if buyer == seller:
+                    continue
+                pb = profiles[buyer]
+                # Try absorbing p into cap space or MLE/Room/BAE/TPE
+                if p["sal27"] <= 16.8:
+                    if p["val"] < 8.0:
+                        target_sweetener = min(24.0, max(10.0, -p["val"] + 10.0))
+                        s_picks = [k for k in select_picks_to_balance(ps, pb, target_sweetener, max_picks=1) if k["val"] <= 26.0]
+                        b_picks = []
+                        if not s_picks and p["val"] < -2.0:
+                            continue
+                    else:
+                        s_picks = []
+                        b_picks = select_picks_to_balance(pb, ps, p["val"], max_picks=1)
+                    legs = {
+                        seller: {"out_players": [p], "in_players": [], "out_picks": s_picks, "in_picks": b_picks},
+                        buyer: {"out_players": [], "in_players": [p], "out_picks": b_picks, "in_picks": s_picks},
+                    }
+                    deal = package_deal("2-team", legs, shakeup=(p["role"] == "core"))
+                    if deal:
+                        raw_deals.append(deal)
+
+    # --- Archetype 3: 3-Team Coincidence-of-Wants Cycles ---
     top_edges = {t: desires[t][:6] for t in teams}
     seen_3 = set()
     for a in teams:
@@ -793,7 +1020,6 @@ def generate_trades(profiles, thresholds):
                     continue
                 seen_3.add(sig3)
 
-                # Does B also need to send a secondary player to C (for salary matching & C's fit)?
                 b_sal_gap = p_c["sal27"] - p_b["sal27"]
                 b_to_c_opts = [[]]
                 if b_sal_gap > 5.0:
@@ -802,7 +1028,6 @@ def generate_trades(profiles, thresholds):
                     )[:2] or [[]]
 
                 for b_extra in b_to_c_opts:
-                    # Optional small B->A filler if B is still $1-5M short of matching p_c
                     b_out_sal = p_b["sal27"] + sum(x["sal27"] for x in b_extra)
                     b_to_a_extra = []
                     if p_c["sal27"] > b_out_sal + 7.5 and profiles[b]["active_salary"] - b_out_sal + p_c["sal27"] > thresholds["cap"] / 1e6:
@@ -814,17 +1039,15 @@ def generate_trades(profiles, thresholds):
                             and need_b <= p["sal27"] <= need_b + 5.0
                         ]
                         if fill_b:
-                            b_to_a_extra = [min(fill_b, key=lambda x: x["v21"])]
+                            b_to_a_extra = [min(fill_b, key=lambda x: x["val"])]
 
-                    # A sends salary matchers to C (aiming near p_b's salary, and keeping C under tax if C is over tax!)
                     c_sal_room = p_c["sal27"] - sum(x["sal27"] for x in b_extra)
                     target_a_sal = min(p_b["sal27"] + 2.0, max(4.0, c_sal_room - max(0.0, profiles[c]["tax_over"])))
                     a_to_c_opts = find_salary_matchers(
-                        profiles[a], target_a_sal, max_players=2, allow_core=False
+                        profiles[a], target_a_sal, max_players=2, allow_core=False, prefer_expiring=True
                     )[:2]
 
                     for a_out in a_to_c_opts:
-                        # Optional tax-duck minimum from C to A if C is just slightly over tax (<$3.5M)
                         c_in_sal = sum(x["sal27"] for x in b_extra) + sum(x["sal27"] for x in a_out)
                         c_new_sal = profiles[c]["active_salary"] - p_c["sal27"] + c_in_sal
                         c_to_a_extra = []
@@ -835,37 +1058,20 @@ def generate_trades(profiles, thresholds):
                                 if p["id"] != p_c["id"] and p["role"] == "min_filler" and p["sal27"] >= (c_new_sal - tax_line)
                             ]
                             if mins_c:
-                                c_to_a_extra = [min(mins_c, key=lambda x: x["v21"])]
+                                c_to_a_extra = [min(mins_c, key=lambda x: x["val"])]
 
-                        # Balance picks: A -> C and B -> C
-                        a_gap = (p_b["v21"] + sum(x["v21"] for x in b_to_a_extra) + sum(x["v21"] for x in c_to_a_extra)) - sum(x["v21"] for x in a_out)
-                        b_gap = p_c["v21"] - (p_b["v21"] + sum(x["v21"] for x in b_extra) + sum(x["v21"] for x in b_to_a_extra))
+                        a_gap = (p_b["val"] + sum(x["val"] for x in b_to_a_extra) + sum(x["val"] for x in c_to_a_extra)) - sum(x["val"] for x in a_out)
+                        b_gap = p_c["val"] - (p_b["val"] + sum(x["val"] for x in b_extra) + sum(x["val"] for x in b_to_a_extra))
 
-                        a_picks_to_c = select_picks_to_balance(profiles[a], c, a_gap, max_picks=2) if a_gap > 10.0 else []
-                        b_picks_to_c = select_picks_to_balance(profiles[b], c, b_gap, max_picks=2) if b_gap > 12.0 else []
+                        a_picks_to_c = select_picks_to_balance(profiles[a], profiles[c], a_gap, max_picks=2) if a_gap > 10.0 else []
+                        b_picks_to_c = select_picks_to_balance(profiles[b], profiles[c], b_gap, max_picks=2) if b_gap > 12.0 else []
 
                         legs = {
-                            a: {
-                                "out_players": a_out,
-                                "in_players": [p_b] + b_to_a_extra + c_to_a_extra,
-                                "out_picks": a_picks_to_c,
-                                "in_picks": [],
-                            },
-                            b: {
-                                "out_players": [p_b] + b_extra + b_to_a_extra,
-                                "in_players": [p_c],
-                                "out_picks": b_picks_to_c,
-                                "in_picks": [],
-                            },
-                            c: {
-                                "out_players": [p_c] + c_to_a_extra,
-                                "in_players": b_extra + a_out,
-                                "out_picks": [],
-                                "in_picks": a_picks_to_c + b_picks_to_c,
-                            },
+                            a: {"out_players": a_out, "in_players": [p_b] + b_to_a_extra + c_to_a_extra, "out_picks": a_picks_to_c, "in_picks": []},
+                            b: {"out_players": [p_b] + b_extra + b_to_a_extra, "in_players": [p_c], "out_picks": b_picks_to_c, "in_picks": []},
+                            c: {"out_players": [p_c] + c_to_a_extra, "in_players": b_extra + a_out, "out_picks": [], "in_picks": a_picks_to_c + b_picks_to_c},
                         }
-                        is_shakeup = (p_b["role"] == "core") or (p_c["role"] == "core")
-                        deal = package_deal("3-team", legs, shakeup=is_shakeup)
+                        deal = package_deal("3-team", legs, shakeup=(p_b["role"] == "core" or p_c["role"] == "core"))
                         if deal:
                             raw_deals.append(deal)
 
@@ -877,26 +1083,28 @@ def generate_trades(profiles, thresholds):
         if prev is None or (d["min_utility"], d["avg_utility"]) > (prev["min_utility"], prev["avg_utility"]):
             best_by_sig[sig] = d
 
-    # Select top diverse deals per team (up to 10 2-team + 8 3-team per team)
+    # Balanced archetype selection per team (avoid all-challenge-trade feeds!)
     all_unique = sorted(best_by_sig.values(), key=lambda x: (-x["min_utility"], -x["avg_utility"]))
     by_team_ids = defaultdict(list)
     selected_deals = {}
+    archetype_caps = {"Buyer / Seller": 5, "Cap / Tax Relief": 4, "3-Team": 6, "Challenge Swap": 3}
 
     for t in teams:
         t_deals = [d for d in all_unique if t in d["teams"]]
         kept = []
         used_headliners = defaultdict(int)
-        count_by_kind = {"2-team": 0, "3-team": 0}
+        count_by_arch = defaultdict(int)
         for d in t_deals:
-            lim = 8 if d["kind"] == "2-team" else 8
-            if count_by_kind[d["kind"]] >= lim:
+            arch = d["archetype"]
+            if count_by_arch[arch] >= archetype_caps.get(arch, 4):
                 continue
             in_names = tuple(sorted(p["name"] for p in d["sides"][t]["in_players"][:1]))
-            if used_headliners[(d["kind"], in_names)] >= 2:
+            if used_headliners[(arch, in_names)] >= 2:
                 continue
-            used_headliners[(d["kind"], in_names)] += 1
-            count_by_kind[d["kind"]] += 1
+            used_headliners[(arch, in_names)] += 1
+            count_by_arch[arch] += 1
             kept.append(d)
+        kept.sort(key=lambda x: (-x["min_utility"], -x["avg_utility"]))
         for d in kept:
             by_team_ids[t].append(d["id"])
             if d["id"] not in selected_deals:
@@ -913,7 +1121,6 @@ def main():
     profiles = build_team_profiles(inp)
     deals, by_team = generate_trades(profiles, inp["thresholds"])
 
-    # Trim team profiles for compact frontend payload
     compact_profiles = {}
     for t, p in profiles.items():
         compact_profiles[t] = {
@@ -927,6 +1134,7 @@ def main():
             "tax_over": p["tax_over"],
             "apron1_room": p["apron1_room"],
             "hard_cap": p["hard_cap"],
+            "s_slot": p["s_slot"],
             "first_count": p["first_count"],
             "top_needs": p["top_need_labels"],
             "surplus_players": [x["name"] for x in p["players"] if x["surplus"]][:4],
@@ -943,9 +1151,10 @@ def main():
     }
     OUTPUT_PATH.write_text(json.dumps(payload, separators=(",", ":")))
     elapsed = time.time() - t0
-    n2 = sum(1 for d in deals.values() if d["kind"] == "2-team")
-    n3 = sum(1 for d in deals.values() if d["kind"] == "3-team")
-    print(f"Built {len(deals)} coincidence-of-wants trades ({n2} 2-team, {n3} 3-team) in {elapsed:.2f}s -> {OUTPUT_PATH}")
+    by_arch = defaultdict(int)
+    for d in deals.values():
+        by_arch[d["archetype"]] += 1
+    print(f"Built {len(deals)} trades {dict(by_arch)} in {elapsed:.2f}s -> {OUTPUT_PATH}")
 
 
 if __name__ == "__main__":

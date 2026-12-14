@@ -8,10 +8,12 @@ type SuggestionPlayer = {
   nba_id: number | null;
   name: string;
   from?: string;
-  v21: number;
+  val: number;
   sal27: number;
   age?: number;
   net?: number;
+  mpg?: number;
+  proj_mpg?: number;
 };
 
 type SuggestionPick = {
@@ -21,7 +23,7 @@ type SuggestionPick = {
   origin: string;
   year: number;
   round: number;
-  v21: number;
+  val: number;
 };
 
 type SuggestionSide = {
@@ -31,17 +33,22 @@ type SuggestionSide = {
   out_players: SuggestionPlayer[];
   in_picks: SuggestionPick[];
   out_picks: SuggestionPick[];
-  v21_net: number;
+  val_net: number;
+  slot_adj_net?: number;
   utility: number;
   sal_delta: number;
   new_salary: number;
   ducks_tax: boolean;
+  cba_method?: string;
   reasons: string[];
 };
+
+type Archetype = "Buyer / Seller" | "Cap / Tax Relief" | "3-Team" | "Challenge Swap";
 
 type SuggestionDeal = {
   id: string;
   kind: "2-team" | "3-team";
+  archetype: Archetype;
   shakeup: boolean;
   teams: string[];
   headline: string;
@@ -61,6 +68,7 @@ type TeamProfile = {
   tax_over: number;
   apron1_room: number;
   hard_cap: number | null;
+  s_slot?: number;
   first_count: number;
   top_needs: string[];
   surplus_players: string[];
@@ -79,6 +87,14 @@ type TradeSuggestionsPayload = {
 const fmtSigned = (v: number) => `${v >= 0 ? "+" : "−"}$${Math.abs(v).toFixed(1)}M`;
 const normName = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
+const ARCHETYPE_FILTERS: readonly ("All" | Archetype)[] = [
+  "All",
+  "Buyer / Seller",
+  "Cap / Tax Relief",
+  "3-Team",
+  "Challenge Swap",
+];
+
 export function CoincidenceTradeFinder({
   selectedTeam,
   players,
@@ -92,7 +108,7 @@ export function CoincidenceTradeFinder({
 }) {
   const [payload, setPayload] = useState<TradeSuggestionsPayload | null>(null);
   const [error, setError] = useState("");
-  const [kindFilter, setKindFilter] = useState<"all" | "2-team" | "3-team">("all");
+  const [archFilter, setArchFilter] = useState<"All" | Archetype>("All");
   const [includeShakeups, setIncludeShakeups] = useState(true);
 
   useEffect(() => {
@@ -120,8 +136,8 @@ export function CoincidenceTradeFinder({
     return ids
       .map((id) => byId.get(id))
       .filter((d): d is SuggestionDeal => Boolean(d))
-      .filter((d) => (kindFilter === "all" || d.kind === kindFilter) && (includeShakeups || !d.shakeup));
-  }, [payload, selectedTeam, kindFilter, includeShakeups]);
+      .filter((d) => (archFilter === "All" || d.archetype === archFilter) && (includeShakeups || !d.shakeup));
+  }, [payload, selectedTeam, archFilter, includeShakeups]);
 
   const openDeal = (deal: SuggestionDeal) => {
     const orderedTeams = [selectedTeam, ...deal.teams.filter((t) => t !== selectedTeam)];
@@ -191,17 +207,20 @@ export function CoincidenceTradeFinder({
             <strong>{profile.top_needs.length ? profile.top_needs.join(" · ") : "Balanced"}</strong>
           </div>
           <div>
-            <span>Draft Chest</span>
-            <strong>{profile.first_count} future 1sts · {profile.surplus_players.length ? `Surplus: ${profile.surplus_players.slice(0, 2).join(", ")}` : "Clean rotation"}</strong>
+            <span>Draft Chest &amp; Depth</span>
+            <strong>
+              {profile.first_count} future 1sts
+              {profile.s_slot != null ? ` · Bench slot ~$${profile.s_slot.toFixed(0)}M` : ""}
+            </strong>
           </div>
         </section>
       )}
 
       <div className="ctf-controls">
-        <div className="ctf-pills" role="group" aria-label="Trade size filter">
-          {(["all", "2-team", "3-team"] as const).map((k) => (
-            <button key={k} type="button" className={kindFilter === k ? "active" : ""} onClick={() => setKindFilter(k)}>
-              {k === "all" ? "All deals" : k === "2-team" ? "2-Team" : "3-Team"}
+        <div className="ctf-pills" role="group" aria-label="Trade archetype filter">
+          {ARCHETYPE_FILTERS.map((a) => (
+            <button key={a} type="button" className={archFilter === a ? "active" : ""} onClick={() => setArchFilter(a)}>
+              {a === "All" ? "All deals" : a}
             </button>
           ))}
         </div>
@@ -209,7 +228,7 @@ export function CoincidenceTradeFinder({
           <input type="checkbox" checked={includeShakeups} onChange={(e) => setIncludeShakeups(e.target.checked)} />
           <span>Include core shakeups</span>
         </label>
-        <span className="ctf-meta">CBA-legal · v21 as of {payload.as_of} · {deals.length} deals</span>
+        <span className="ctf-meta">CBA-legal · As of {payload.as_of} · {deals.length} deals</span>
       </div>
 
       {deals.length === 0 ? (
@@ -223,7 +242,7 @@ export function CoincidenceTradeFinder({
                 <header className="ctf-card-header">
                   <div>
                     <span className="ctf-rank">#{idx + 1}</span>
-                    <span className={`ctf-badge ${deal.kind === "3-team" ? "three" : ""}`}>{deal.kind.toUpperCase()}</span>
+                    <span className={`ctf-badge ${deal.kind === "3-team" ? "three" : ""}`}>{deal.archetype.toUpperCase()}</span>
                     {deal.shakeup && <span className="ctf-badge shakeup">SHAKEUP</span>}
                     <h3>{deal.headline}</h3>
                   </div>
@@ -249,7 +268,7 @@ export function CoincidenceTradeFinder({
                             <span className="ctf-window">{side.window}</span>
                           </div>
                           <div className="ctf-side-nums">
-                            <span className={side.v21_net >= 0 ? "ctf-pos" : "ctf-neg"}>v21 {fmtSigned(side.v21_net)}</span>
+                            <span className={side.val_net >= 0 ? "ctf-pos" : "ctf-neg"}>Value {fmtSigned(side.val_net)}</span>
                             <span className="ctf-sal">
                               Sal {fmtSigned(side.sal_delta)}
                               {side.ducks_tax && <em className="ctf-tax-pill">Ducks Tax</em>}
@@ -258,24 +277,33 @@ export function CoincidenceTradeFinder({
                         </div>
 
                         <ul className="ctf-assets">
-                          {side.in_players.map((p) => (
-                            <li key={p.id}>
-                              <span>
-                                {p.name}
-                                {p.from && <small> from {p.from}</small>}
-                              </span>
-                              <strong className={p.v21 >= 0 ? "ctf-pos" : "ctf-neg"}>{fmtSigned(p.v21)}</strong>
-                            </li>
-                          ))}
+                          {side.in_players.map((p) => {
+                            const showRole = p.mpg != null && p.proj_mpg != null && Math.abs(p.proj_mpg - p.mpg) >= 3;
+                            return (
+                              <li key={p.id}>
+                                <span>
+                                  {p.name}
+                                  {p.from && <small> from {p.from}</small>}
+                                  {showRole && <small> · {p.mpg!.toFixed(0)}→{p.proj_mpg!.toFixed(0)}m</small>}
+                                </span>
+                                <strong className={p.val >= 0 ? "ctf-pos" : "ctf-neg"}>{fmtSigned(p.val)}</strong>
+                              </li>
+                            );
+                          })}
                           {side.in_picks.map((k) => (
                             <li key={k.id} className="ctf-pick-row">
                               <span>
                                 {k.name}
                                 {k.from && <small> from {k.from}</small>}
                               </span>
-                              <strong className="ctf-pos">{fmtSigned(k.v21)}</strong>
+                              <strong className="ctf-pos">{fmtSigned(k.val)}</strong>
                             </li>
                           ))}
+                          {side.in_players.length === 0 && side.in_picks.length === 0 && (
+                            <li className="ctf-pick-row">
+                              <span><small>Cap &amp; tax relief only</small></span>
+                            </li>
+                          )}
                         </ul>
 
                         <div className="ctf-reasons">

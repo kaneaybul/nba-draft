@@ -292,19 +292,6 @@ type TradeSuggestion = {
   timelineFit: number;
   reasons: string[];
 };
-type TradeRecommendation = TradeSuggestion & {
-  focusTeam: string;
-  opponentTeam: string;
-  focusSends: TradeAsset[];
-  focusReceives: TradeAsset[];
-  opponentSends: TradeAsset[];
-  opponentReceives: TradeAsset[];
-  focusInterest: number;
-  opponentInterest: number;
-  mutualScore: number;
-  netImpact: number;
-  packageType: string;
-};
 type TradeSuggestionBuildOptions = {
   limit?: number;
   rosterLimit?: number;
@@ -2343,43 +2330,7 @@ function TradeRecommendationsWorkspace({ data, season, onOpenSandbox }: { data: 
   const teamMeta = useMemo(() => new Map(teamOptions.map((team) => [team.team, team])), [teamOptions]);
   const defaultTeam = teamOptions[0]?.team ?? players[0]?.team ?? "";
   const [selectedTeam, setSelectedTeam] = useSessionState("tradeRecs:team", defaultTeam);
-  const calendar = useMemo(() => defaultTradeCalendar(data.schedules, season), [data.schedules, season]);
-  const contractMap = useMemo(() => buildTradeContractMap(data.capTracker?.contracts ?? []), [data.capTracker]);
-  const pickContext = useMemo(() => buildTradePickContext(data.picks, data.capTracker, season), [data.capTracker, data.picks, season]);
-
-  useEffect(() => {
-    if (!teamOptions.length) return;
-    setSelectedTeam((current) => teamOptions.some((team) => cleanTeamValue(team.team) === cleanTeamValue(current)) ? current : defaultTeam);
-  }, [defaultTeam, setSelectedTeam, teamOptions]);
-
   const selectedMeta = tradeSuggestionTeamMeta(teamOptions, selectedTeam);
-  const recommendations = useMemo(
-    () => buildTeamTradeRecommendations({
-      data,
-      season,
-      players,
-      focusTeam: selectedTeam,
-      teamOptions,
-      pickContext,
-      contractMap,
-      calendar
-    }),
-    [calendar, contractMap, data, pickContext, players, season, selectedTeam, teamOptions]
-  );
-  const acceptedCount = recommendations.filter((item) => item.verdict === "Accepted").length;
-  const maybeCount = recommendations.filter((item) => item.verdict === "Maybe").length;
-  const needLabels = selectedMeta ? tradeRecommendationNeedLabels(selectedMeta) : [];
-
-  const [engineMode, setEngineMode] = useSessionState<"coincidence" | "quick">("tradeRecs:mode", "coincidence");
-  const openRecommendation = (recommendation: TradeRecommendation) => {
-    if (typeof window !== "undefined") {
-      window.sessionStorage.setItem("trade:left", JSON.stringify(recommendation.left));
-      window.sessionStorage.setItem("trade:right", JSON.stringify(recommendation.right));
-      window.sessionStorage.setItem("trade:third", JSON.stringify(null));
-      window.sessionStorage.setItem("trade:panelTab", JSON.stringify("review"));
-    }
-    onOpenSandbox();
-  };
 
   const openCoincidenceDeal = (left: TradeSideState, right: TradeSideState, third: TradeSideState | null) => {
     if (typeof window !== "undefined") {
@@ -2406,118 +2357,18 @@ function TradeRecommendationsWorkspace({ data, season, onOpenSandbox }: { data: 
             ))}
           </select>
         </label>
-        <div className="ctf-mode-switch" role="group" aria-label="Trade recommendation engine">
-          <button type="button" className={engineMode === "coincidence" ? "active" : ""} onClick={() => setEngineMode("coincidence")}>
-            Coincidence of Wants (2 &amp; 3-Team)
-          </button>
-          <button type="button" className={engineMode === "quick" ? "active" : ""} onClick={() => setEngineMode("quick")}>
-            Quick 2-Team ({recommendations.length})
-          </button>
-        </div>
       </section>
 
-      {engineMode === "coincidence" ? (
-        <CoincidenceTradeFinder
-          selectedTeam={selectedTeam}
-          players={players}
-          picks={data.picks}
-          onOpenInSandbox={openCoincidenceDeal}
-        />
-      ) : (
-        <>
-          <section className="trade-recs-context">
-            <div>
-              <span>Needs</span>
-              <strong>{needLabels.length ? needLabels.join(" / ") : "Balanced"}</strong>
-            </div>
-            <div>
-              <span>Accepted / Maybe</span>
-              <strong>{formatNumber(acceptedCount, 0)} / {formatNumber(maybeCount, 0)}</strong>
-            </div>
-            <div>
-              <span>Model</span>
-              <strong>Fit, timeline, value, scale, CBA</strong>
-            </div>
-          </section>
-
-          <section className="trade-recs-list">
-            {recommendations.length === 0 ? (
-              <div className="empty trade-recs-empty">No legal or reviewable recommendations cleared the model screens for this team.</div>
-            ) : recommendations.map((recommendation, index) => (
-              <TradeRecommendationCard
-                key={recommendation.id}
-                rank={index + 1}
-                recommendation={recommendation}
-                teamMeta={teamMeta}
-                onOpen={() => openRecommendation(recommendation)}
-              />
-            ))}
-          </section>
-        </>
-      )}
+      <CoincidenceTradeFinder
+        selectedTeam={selectedTeam}
+        players={players}
+        picks={data.picks}
+        onOpenInSandbox={openCoincidenceDeal}
+      />
     </main>
   );
 }
 
-function TradeRecommendationCard({
-  rank,
-  recommendation,
-  teamMeta,
-  onOpen
-}: {
-  rank: number;
-  recommendation: TradeRecommendation;
-  teamMeta: Map<string, TeamProjection>;
-  onOpen: () => void;
-}) {
-  return (
-    <article className="trade-rec-card">
-      <div className="trade-rec-rank">{rank}</div>
-      <div className="trade-rec-main">
-        <div className="trade-rec-head">
-          <div>
-            <span className={cls("trade-route-verdict", verdictClass(recommendation.verdict))}>{recommendation.verdict}</span>
-            <h3>{recommendation.title}</h3>
-            <small>{teamLabel(recommendation.focusTeam, teamMeta)} with {teamLabel(recommendation.opponentTeam, teamMeta)} / {recommendation.packageType}</small>
-          </div>
-          <div className="trade-rec-score">
-            <span>Mutual</span>
-            <strong>{formatNumber(recommendation.mutualScore, 1)}</strong>
-          </div>
-        </div>
-        <div className="trade-rec-lanes">
-          <TradeRecommendationLane label={`${teamLabel(recommendation.focusTeam, teamMeta)} sends`} assets={recommendation.focusSends} />
-          <TradeRecommendationLane label={`${teamLabel(recommendation.focusTeam, teamMeta)} receives`} assets={recommendation.focusReceives} />
-        </div>
-        <div className="trade-suggestion-reasons trade-rec-reasons">
-          {recommendation.reasons.slice(0, 5).map((reason) => <span key={reason}>{reason}</span>)}
-        </div>
-      </div>
-      <div className="trade-rec-metrics">
-        <MetricPill label="Team interest" value={formatNumber(recommendation.focusInterest, 1)} tone={recommendation.focusInterest >= 60 ? "green" : "teal"} />
-        <MetricPill label="Other interest" value={formatNumber(recommendation.opponentInterest, 1)} tone={recommendation.opponentInterest >= 60 ? "green" : "teal"} />
-        <MetricPill label="Value diff" value={formatMoney(recommendation.valueDiff)} tone={recommendation.valueDiff <= TRADE_ACCEPTED_DIFF ? "green" : "teal"} />
-        <MetricPill label="Net impact" value={formatSigned(recommendation.netImpact, 2)} tone={recommendation.netImpact >= 0 ? "green" : "teal"} />
-        <MetricPill label="CBA" value={tradeMachineStatusLabel(recommendation.cbaStatus === "missing" ? undefined : recommendation.cbaStatus)} tone={tradeMachineTone(recommendation.cbaStatus === "missing" ? undefined : recommendation.cbaStatus)} />
-      </div>
-      <button className="trade-rec-open" onClick={onOpen}>Open</button>
-    </article>
-  );
-}
-
-function TradeRecommendationLane({ label, assets }: { label: string; assets: TradeAsset[] }) {
-  return (
-    <div className="trade-rec-lane">
-      <span>{label}</span>
-      {assets.length === 0 ? <strong>No outgoing assets</strong> : assets.map((asset) => (
-        <div key={asset.id} className="trade-rec-asset">
-          <strong>{assetLabel(asset)}</strong>
-          <small>{assetMeta(asset)}</small>
-        </div>
-      ))}
-    </div>
-  );
-}
 
 function TradeWorkspace({ data, season }: { data: AppData; season: number }) {
   const players = useMemo(
@@ -6871,9 +6722,6 @@ function evaluateSavedTradeScenarioSnapshot(
 
 const TRADE_SUGGESTION_LIMIT = 12;
 const TRADE_SUGGESTION_ROSTER_LIMIT = 18;
-const TRADE_RECOMMENDATION_LIMIT = 36;
-const TRADE_RECOMMENDATION_PER_OPPONENT = 5;
-const TRADE_RECOMMENDATION_ROSTER_LIMIT = 12;
 const TRADE_TARGET_PACKAGE_ANCHOR_LIMIT = 8;
 const TRADE_TARGET_PACKAGE_PER_TARGET = 4;
 const TRADE_TARGET_PACKAGE_MIN_VALUE_GAP = 4_000_000;
@@ -7104,113 +6952,6 @@ function buildTradeTargetPackageSuggestions({
   return candidates;
 }
 
-function buildTeamTradeRecommendations({
-  data,
-  season,
-  players,
-  focusTeam,
-  teamOptions,
-  pickContext,
-  contractMap,
-  calendar
-}: {
-  data: AppData;
-  season: number;
-  players: PlayerImpact[];
-  focusTeam: string;
-  teamOptions: TeamProjection[];
-  pickContext: TradePickContext;
-  contractMap: Map<string, CapTrackerContractRow>;
-  calendar: TradeCalendarState;
-}): TradeRecommendation[] {
-  const focusMeta = tradeSuggestionTeamMeta(teamOptions, focusTeam);
-  if (!focusMeta) return [];
-  const recommendations = teamOptions
-    .filter((team) => cleanTeamValue(team.team) !== cleanTeamValue(focusTeam))
-    .flatMap((opponent) => buildTradeSuggestions({
-      data,
-      season,
-      players,
-      leftTeam: focusTeam,
-      rightTeam: opponent.team,
-      teamOptions,
-      pickContext,
-      contractMap,
-      calendar,
-      options: {
-        limit: TRADE_RECOMMENDATION_PER_OPPONENT,
-        rosterLimit: TRADE_RECOMMENDATION_ROSTER_LIMIT,
-        includePackages: true,
-        minScore: 24
-      }
-    }).map((suggestion) => tradeSuggestionToRecommendation(suggestion, focusMeta, opponent)).filter((item): item is TradeRecommendation => Boolean(item)));
-
-  const deduped = new Map<string, TradeRecommendation>();
-  recommendations.forEach((recommendation) => {
-    const existing = deduped.get(recommendation.id);
-    if (!existing || recommendation.mutualScore > existing.mutualScore) deduped.set(recommendation.id, recommendation);
-  });
-  return Array.from(deduped.values())
-    .sort((a, b) => b.mutualScore - a.mutualScore || b.focusInterest + b.opponentInterest - (a.focusInterest + a.opponentInterest))
-    .slice(0, TRADE_RECOMMENDATION_LIMIT);
-}
-
-function tradeSuggestionToRecommendation(suggestion: TradeSuggestion, focusMeta: TeamProjection, opponentMeta: TeamProjection): TradeRecommendation | null {
-  const focusIsLeft = cleanTeamValue(suggestion.left.team) === cleanTeamValue(focusMeta.team);
-  const focusSends = focusIsLeft ? suggestion.left.assets : suggestion.right.assets;
-  const focusReceives = focusIsLeft ? suggestion.right.assets : suggestion.left.assets;
-  const opponentSends = focusIsLeft ? suggestion.right.assets : suggestion.left.assets;
-  const opponentReceives = focusIsLeft ? suggestion.left.assets : suggestion.right.assets;
-  const focusInterest = tradeRecommendationInterest(focusMeta, focusReceives, focusSends, suggestion);
-  const opponentInterest = tradeRecommendationInterest(opponentMeta, opponentReceives, opponentSends, suggestion);
-  const netImpact = subtractTradeImpact(tradeImpactSummary(focusReceives), tradeImpactSummary(focusSends)).total;
-  const mutualScore = roundTo(
-    suggestion.score * 0.48
-      + Math.min(focusInterest, opponentInterest) * 0.34
-      + ((focusInterest + opponentInterest) / 2) * 0.18,
-    1
-  );
-  return {
-    ...suggestion,
-    focusTeam: focusMeta.team,
-    opponentTeam: opponentMeta.team,
-    focusSends,
-    focusReceives,
-    opponentSends,
-    opponentReceives,
-    focusInterest,
-    opponentInterest,
-    mutualScore,
-    netImpact: roundTo(netImpact, 2),
-    packageType: tradeRecommendationPackageType(suggestion.left.assets, suggestion.right.assets)
-  };
-}
-
-function tradeRecommendationInterest(team: TeamProjection, incoming: TradeAsset[], outgoing: TradeAsset[], suggestion: TradeSuggestion): number {
-  const fit = tradeSuggestionFitLift(incoming, outgoing, team);
-  const timeline = tradeSuggestionTimelineLift(incoming, outgoing, team);
-  const netImpact = subtractTradeImpact(tradeImpactSummary(incoming), tradeImpactSummary(outgoing)).total;
-  const valuePenalty = Math.max(suggestion.valueDiff, suggestion.scaleDiff) / 1_000_000 * 0.42;
-  const verdictBase = suggestion.verdict === "Accepted" ? 64 : suggestion.verdict === "Maybe" ? 55 : 43;
-  const outgoingStarPenalty = tradeSuggestionStarPenalty(outgoing, incoming) * 0.28;
-  return roundTo(clamp(verdictBase + fit * 7.2 + timeline * 5.5 + netImpact * 2.6 - valuePenalty - outgoingStarPenalty, 0, 100), 1);
-}
-
-function tradeRecommendationPackageType(leftAssets: TradeAsset[], rightAssets: TradeAsset[]): string {
-  const maxCount = Math.max(leftAssets.length, rightAssets.length);
-  const hasPick = [...leftAssets, ...rightAssets].some((asset) => asset.kind === "pick");
-  if (maxCount >= 3) return hasPick ? "multi-asset + picks" : "multi-player";
-  if (maxCount === 2) return hasPick ? "player + pick" : "two-player package";
-  return "one-for-one";
-}
-
-function tradeRecommendationNeedLabels(team: TeamProjection): string[] {
-  return skillKeys
-    .map((key) => ({ key, value: Number(team[key] ?? 0) }))
-    .sort((a, b) => a.value - b.value)
-    .slice(0, 3)
-    .map((item) => item.key);
-}
 
 function tradeSuggestionRoster(players: PlayerImpact[], team: string, limit = TRADE_SUGGESTION_ROSTER_LIMIT): PlayerImpact[] {
   return tradeRoster(players, team)
