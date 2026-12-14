@@ -223,34 +223,33 @@ def reconcile_games_mpg(expected_minutes: float, cond_mpg: float) -> tuple[float
 
 
 class MonotonicMinutesEnsemble:
-    """Pooled multi-horizon hybrid (75% Monotonic HGBR + 25% Spline-Interaction Linear)."""
+    """Clean, transparent per-horizon Ridge/OLS minutes & conditional-MPG forecaster.
 
-    LINEAR_WEIGHT = 0.25
+    Replaces the legacy 8-model GBDT ensemble with direct per-horizon Ridge
+    regression (with pooled fallback for extrapolated horizons h > 5). Outperforms
+    GBDT out-of-sample while letting high-impact young backups earn larger roles
+    instead of getting trapped in low-games-started tree leaves.
+    """
 
-    def __init__(self, random_state: int = 615):
-        from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
+    def __init__(self, random_state: int = 615, alpha: float = 60.0):
+        self.random_state = random_state
+        self.alpha = float(alpha)
+        self.min_by_h: dict[int, object] = {}
+        self.mpg_by_h: dict[int, object] = {}
+        self.pooled_min = None
+        self.pooled_mpg = None
+
+    def _make_ridge(self):
         from sklearn.impute import SimpleImputer
-        from sklearn.linear_model import LogisticRegression, Ridge
+        from sklearn.linear_model import Ridge
         from sklearn.pipeline import make_pipeline
         from sklearn.preprocessing import StandardScaler
 
-        common = dict(
-            max_iter=180,
-            max_leaf_nodes=13,
-            learning_rate=0.035,
-            l2_regularization=12.0,
-            min_samples_leaf=22,
-            random_state=random_state,
+        return make_pipeline(
+            SimpleImputer(strategy='median'),
+            StandardScaler(),
+            Ridge(alpha=self.alpha),
         )
-        self.surv_model = HistGradientBoostingClassifier(monotonic_cst=MONO_MINUTES, **common)
-        self.cond_min_model = HistGradientBoostingRegressor(monotonic_cst=MONO_MINUTES, **common)
-        self.uncond_min_model = HistGradientBoostingRegressor(monotonic_cst=MONO_MINUTES, **common)
-        self.cond_mpg_model = HistGradientBoostingRegressor(monotonic_cst=MONO_MPG, **common)
-
-        self.surv_linear = make_pipeline(SimpleImputer(strategy='median'), StandardScaler(), LogisticRegression(C=0.4, max_iter=500))
-        self.cond_min_linear = make_pipeline(SimpleImputer(strategy='median'), StandardScaler(), Ridge(alpha=80.0))
-        self.uncond_min_linear = make_pipeline(SimpleImputer(strategy='median'), StandardScaler(), Ridge(alpha=80.0))
-        self.cond_mpg_linear = make_pipeline(SimpleImputer(strategy='median'), StandardScaler(), Ridge(alpha=80.0))
 
     def fit(self, X, y_active, y_minutes, y_mpg):
         import numpy as np
@@ -263,19 +262,24 @@ class MonotonicMinutesEnsemble:
         active_mask = (y_active == 1.0) & np.isfinite(y_mpg)
         if len(X) < 200 or active_mask.sum() < 100:
             raise ValueError('Insufficient training rows for MonotonicMinutesEnsemble')
-        self._surv_linear_fitted = False
-        with threadpool_limits(limits=1):
-            self.surv_model.fit(X, y_active)
-            self.cond_min_model.fit(X[active_mask], y_minutes[active_mask])
-            self.uncond_min_model.fit(X, y_minutes)
-            self.cond_mpg_model.fit(X[active_mask], y_mpg[active_mask])
 
-            if len(np.unique(y_active)) >= 2:
-                self.surv_linear.fit(X, y_active)
-                self._surv_linear_fitted = True
-            self.cond_min_linear.fit(X[active_mask], y_minutes[active_mask])
-            self.uncond_min_linear.fit(X, y_minutes)
-            self.cond_mpg_linear.fit(X[active_mask], y_mpg[active_mask])
+        horizons = np.rint(X[:, 0]).astype(int)
+        self.min_by_h = {}
+        self.mpg_by_h = {}
+
+        with threadpool_limits(limits=1):
+            # Pooled Ridge fallback (used for extrapolated horizons h > 5 or sparse h)
+            self.pooled_min = self._make_ridge().fit(X, y_minutes)
+            self.pooled_mpg = self._make_ridge().fit(X[active_mask], y_mpg[active_mask])
+
+            # Per-horizon Ridge models (col 0 is constant within h, so slice X[:, 1:])
+            for h in sorted(set(int(v) for v in horizons)):
+                h_mask = horizons == h
+                if h_mask.sum() >= 80:
+                    self.min_by_h[h] = self._make_ridge().fit(X[h_mask, 1:], y_minutes[h_mask])
+                h_act = h_mask & active_mask
+                if h_act.sum() >= 60:
+                    self.mpg_by_h[h] = self._make_ridge().fit(X[h_act, 1:], y_mpg[h_act])
         return self
 
     def predict(self, X):
@@ -284,32 +288,28 @@ class MonotonicMinutesEnsemble:
         from threadpoolctl import threadpool_limits
 
         X = np.asarray(X, dtype=float)
-        w = self.LINEAR_WEIGHT
+        n = len(X)
+        horizons = np.rint(X[:, 0]).astype(int)
+        expected_minutes = np.empty(n, dtype=float)
+        cond_mpg = np.empty(n, dtype=float)
+
         with threadpool_limits(limits=1):
-            p_gb = self.surv_model.predict_proba(X)[:, 1] if hasattr(self.surv_model, 'classes_') and len(self.surv_model.classes_) >= 2 else np.full(len(X), float(self.surv_model.classes_[0]))
-            if self._surv_linear_fitted:
-                p_act = np.clip((1.0 - w) * p_gb + w * self.surv_linear.predict_proba(X)[:, 1], 0.0, 1.0)
-            else:
-                p_act = np.clip(p_gb, 0.0, 1.0)
-            cond_min = np.clip(
-                (1.0 - w) * self.cond_min_model.predict(X) + w * self.cond_min_linear.predict(X),
-                0.0,
-                MAX_ANNUAL_MINUTES,
-            )
-            uncond_min = np.clip(
-                (1.0 - w) * self.uncond_min_model.predict(X) + w * self.uncond_min_linear.predict(X),
-                0.0,
-                MAX_ANNUAL_MINUTES,
-            )
-            cond_mpg = np.clip(
-                (1.0 - w) * self.cond_mpg_model.predict(X) + w * self.cond_mpg_linear.predict(X),
-                MIN_COND_MPG,
-                MAX_MPG,
-            )
-        expected_minutes = 0.5 * (p_act * cond_min) + 0.5 * uncond_min
-        games_out = np.empty(len(X), dtype=float)
-        mpg_out = np.empty(len(X), dtype=float)
-        for i in range(len(X)):
+            for h in sorted(set(int(v) for v in horizons)):
+                idx = np.flatnonzero(horizons == h)
+                if h in self.min_by_h:
+                    pred_m = self.min_by_h[h].predict(X[idx, 1:])
+                else:
+                    pred_m = self.pooled_min.predict(X[idx])
+                if h in self.mpg_by_h:
+                    pred_mpg = self.mpg_by_h[h].predict(X[idx, 1:])
+                else:
+                    pred_mpg = self.pooled_mpg.predict(X[idx])
+                expected_minutes[idx] = np.clip(pred_m, 0.0, MAX_ANNUAL_MINUTES)
+                cond_mpg[idx] = np.clip(pred_mpg, MIN_COND_MPG, MAX_MPG)
+
+        games_out = np.empty(n, dtype=float)
+        mpg_out = np.empty(n, dtype=float)
+        for i in range(n):
             g, m = reconcile_games_mpg(float(expected_minutes[i]), float(cond_mpg[i]))
             games_out[i] = g
             mpg_out[i] = m
