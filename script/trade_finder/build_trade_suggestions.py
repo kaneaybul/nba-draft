@@ -620,15 +620,26 @@ def score_team_utility(prof, out_players, in_players, out_picks, in_picks, thres
         p["net"] * min(1.1, p["mpg"] / 28.0) for p in out_players
     )
     if win in ("Contender", "Playoff Push"):
-        window_delta += net_delta * 5.0 + (pick_out_val - pick_in_val) * 0.12
+        window_delta += net_delta * 6.0 + (pick_out_val - pick_in_val) * 0.12
     elif win in ("Rebuild", "Ascending Core"):
-        window_delta += (pick_in_val - pick_out_val) * 0.14
+        # Converting picks into young building blocks (age <= 23.5) is timeline-aligned, not pick-burning
+        young_in_val = sum(max(0.0, p["val"]) for p in in_players if p["age"] <= 23.5)
+        effective_pick_out = max(0.0, pick_out_val - young_in_val)
+        window_delta += (pick_in_val - effective_pick_out) * 0.14
         for p in out_players:
             if p["age"] >= 27.0 and p["sal27"] >= 22.0 and p["con_adj"] < -30.0:
                 window_delta += 10.0
         for p in in_players:
             if p["age"] >= 29.0 and not p["expiring"]:
                 window_delta -= 8.0
+        # Own-2027-pick lottery incentive when a Rebuild team cashes out win-now veterans
+        if (
+            win == "Rebuild"
+            and prof["own_2027_first_prob"] >= 0.40
+            and net_delta < -0.35
+            and any(p["age"] >= 26.5 and p["net"] >= 0.30 for p in out_players)
+        ):
+            window_delta += min(9.0, -net_delta * 3.5 * prof["own_2027_first_prob"])
     else:
         if prof["first_count"] <= 4:
             window_delta += (pick_in_val - pick_out_val) * 0.15
@@ -781,8 +792,24 @@ def find_salary_matchers(prof, target_sal, exclude_ids=(), max_players=2, allow_
                         pen -= 4.0
                     candidates.append(([a, b], abs(s - target_sal) + pen))
 
+    if max_players >= 3 or target_sal >= 32.0:
+        tri_pool = sorted(
+            pool,
+            key=lambda p: (p["role"] == "core", not (prefer_expiring and p["expiring"]), abs(p["sal27"] - target_sal / 3.0)),
+        )[:8]
+        for i in range(len(tri_pool)):
+            for j in range(i + 1, len(tri_pool)):
+                for k in range(j + 1, len(tri_pool)):
+                    a, b, c = tri_pool[i], tri_pool[j], tri_pool[k]
+                    s = a["sal27"] + b["sal27"] + c["sal27"]
+                    if abs(s - target_sal) <= max(7.0, target_sal * 0.25):
+                        pen = 6.0 + (12.0 if "core" in (a["role"], b["role"], c["role"]) else 0.0)
+                        if prefer_expiring and sum(1 for x in (a, b, c) if x["expiring"]) >= 2:
+                            pen -= 4.0
+                        candidates.append(([a, b, c], abs(s - target_sal) + pen))
+
     candidates.sort(key=lambda x: x[1])
-    return [c[0] for c in candidates[:5]]
+    return [c[0] for c in candidates[:6]]
 
 
 def classify_archetype(kind, legs, t_scores):
@@ -805,15 +832,40 @@ def generate_trades(profiles, thresholds):
     desires = defaultdict(list)
     for a in teams:
         pa = profiles[a]
+        is_win_now = pa["window"] in ("Contender", "Playoff Push")
         for b in teams:
             if a == b:
                 continue
-            for p in profiles[b]["players"]:
-                if p["role"] == "untouchable" or p["val"] < 18.0 or p["mpg"] < 15.0:
+            pb = profiles[b]
+            for p in pb["players"]:
+                if p["role"] == "untouchable":
                     continue
+                # Allow blocked high-value young players (e.g. 12-15 mpg surplus) and high-impact vets for contenders
+                if p["mpg"] < 12.0 and not (p["val"] >= 35.0 and p["surplus"]):
+                    continue
+                if p["val"] < 18.0 and not (is_win_now and p["net"] >= 0.50 and p["mpg"] >= 22.0):
+                    continue
+
                 fit = player_fit_for_team(pa, p)
-                avail_boost = 5.0 if p["surplus"] else 0.0
-                score = fit + avail_boost + min(12.0, p["val"] * 0.08)
+                # Market availability: boost genuinely gettable players, damp non-surplus rookie-scale cores
+                avail_boost = 0.0
+                if p["surplus"]:
+                    avail_boost += 6.0
+                if pb["window"] in ("Rebuild", "Retool") and p["age"] >= 27.0:
+                    avail_boost += 5.0
+                if p["expiring"] and pb["window"] not in ("Contender", "Playoff Push"):
+                    avail_boost += 3.5
+                if pb["tax_over"] > 5.0 and p["sal27"] >= 15.0:
+                    avail_boost += 3.0
+                if not p["surplus"] and p["age"] <= 23.5 and p["val"] >= 50.0 and pb["window"] in ("Rebuild", "Ascending Core", "Contender"):
+                    avail_boost -= 5.5
+
+                if is_win_now:
+                    talent_term = min(11.0, max(0.0, p["net"] * 4.5)) + min(6.0, max(0.0, p["val"]) * 0.05)
+                else:
+                    talent_term = min(12.0, max(0.0, p["val"]) * 0.08)
+
+                score = fit + avail_boost + talent_term
                 if score >= 8.0:
                     desires[a].append((score, b, p))
         desires[a].sort(key=lambda x: -x[0])
@@ -824,6 +876,10 @@ def generate_trades(profiles, thresholds):
     def package_deal(kind, legs, shakeup=False):
         t_scores = {}
         for t, leg in legs.items():
+            # Real NBA guardrail: Rebuild teams don't burn 1st-round picks unless acquiring young talent (age <= 24.5)
+            if profiles[t]["window"] == "Rebuild" and any(k["round"] == 1 for k in leg["out_picks"]):
+                if not any(p["age"] <= 24.5 and p["val"] >= 25.0 for p in leg["in_players"]):
+                    return None
             legal, cba_method = check_cba_legal(profiles[t], leg["out_players"], leg["in_players"], thresholds)
             if not legal:
                 return None
@@ -988,9 +1044,14 @@ def generate_trades(profiles, thresholds):
                 pb = profiles[buyer]
                 # Try absorbing p into cap space or MLE/Room/BAE/TPE
                 if p["sal27"] <= 16.8:
+                    allow_first_sweetener = p["guaranteed28"] >= 15.0 or p["sal27"] >= 18.0 or ps["apron2_room"] < 2.0
                     if p["val"] < 8.0:
                         target_sweetener = min(24.0, max(10.0, -p["val"] + 10.0))
-                        s_picks = [k for k in select_picks_to_balance(ps, pb, target_sweetener, max_picks=1) if k["val"] <= 26.0]
+                        cand_picks = select_picks_to_balance(ps, pb, target_sweetener, max_picks=1)
+                        s_picks = [
+                            k for k in cand_picks
+                            if k["val"] <= 26.0 and (allow_first_sweetener or k["round"] == 2)
+                        ]
                         b_picks = []
                         if not s_picks and p["val"] < -2.0:
                             continue
