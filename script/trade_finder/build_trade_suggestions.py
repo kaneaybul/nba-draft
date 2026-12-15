@@ -213,8 +213,13 @@ def allocate_roster_minutes(players: list[dict]) -> dict[str, float]:
 
     out = {}
     for p in players:
-        raw = alloc.get(p["id"], p["mpg"])
-        blended = 0.50 * raw + 0.50 * p["mpg"]
+        raw = alloc.get(p["id"], 0.0)
+        # Respect strict positional crowding: if a position is logjammed (raw < p["mpg"]),
+        # don't let old mpg bypass the 48-mpg ceiling!
+        if raw < p["mpg"]:
+            blended = 0.85 * raw + 0.15 * p["mpg"]
+        else:
+            blended = 0.65 * raw + 0.35 * p["mpg"]
         out[p["id"]] = round(max(4.0, min(36.5, blended)), 1)
     return out
 
@@ -338,29 +343,32 @@ def project_window_curve(
 
     roster_nets = []
     for t in range(WINDOW_HORIZON):
-        # Playoff-weighted top rotation (240 total team minutes)
-        entries = []
-        for p in players:
-            net_t, mpg_t, ret_t = p["traj"][t]
-            if t == 0 and mpg0_map is not None:
-                mpg_t = mpg0_map.get(p["id"], mpg_t)
-            eff_m = mpg_t * ret_t
-            if eff_m >= 2.0:
-                entries.append((net_t, eff_m))
-        entries.sort(key=lambda x: -x[0])
-
-        used = 0.0
+        # Strict 5-position x 48-min playoff rotation allocator (prevents stacking 65+ min of pure C)
         net_sum = 0.0
-        for net_t, eff_m in entries:
-            take = min(eff_m, 240.0 - used)
-            if take <= 0.0:
-                break
-            # Mild regression for low-minute bench samples so 18-mpg guards don't project as +5 starters
-            rel = min(1.0, (eff_m / 26.0) ** 0.5)
-            net_sum += (net_t * (0.65 + 0.35 * rel)) * take
-            used += take
-        if used < 240.0:
-            net_sum += backfill_net * (240.0 - used)
+        for pos in POSITIONS:
+            pos_entries = []
+            for p in players:
+                sh = p["pos_shares"][pos]
+                if sh < 0.04:
+                    continue
+                net_t, mpg_t, ret_t = p["traj"][t]
+                if t == 0 and mpg0_map is not None:
+                    mpg_t = mpg0_map.get(p["id"], mpg_t)
+                eff_m = mpg_t * ret_t * sh
+                if eff_m >= 1.0:
+                    pos_entries.append((net_t, eff_m, mpg_t * ret_t))
+            pos_entries.sort(key=lambda x: -x[0])
+
+            used_pos = 0.0
+            for net_t, eff_m, tot_eff_m in pos_entries:
+                take = min(eff_m, 48.0 - used_pos)
+                if take <= 0.0:
+                    break
+                rel = min(1.0, (tot_eff_m / 26.0) ** 0.5)
+                net_sum += (net_t * (0.65 + 0.35 * rel)) * take
+                used_pos += take
+            if used_pos < 48.0:
+                net_sum += backfill_net * (48.0 - used_pos)
         # 0.68 empirical translation from sum of individual Net ratings to actual Team Net Rating
         r_net = 0.68 * (net_sum / 48.0) + base_offset * (0.65 ** t)
         roster_nets.append(r_net)
@@ -788,7 +796,11 @@ def score_team_utility(prof, out_players, in_players, out_picks, in_picks, thres
         diff = new_m - p["mpg"]
         in_role_notes[p["id"]] = new_m
         if p["val"] > 0 and abs(diff) >= 2.5:
-            role_mpg_delta += max(-12.0, min(14.0, (diff / max(12.0, p["mpg"])) * min(p["prod"], 70.0) * 0.35))
+            if diff < 0:
+                # Compressing a starter into a backup behind an existing star wastes real asset value
+                role_mpg_delta += max(-24.0, (diff / max(12.0, p["mpg"])) * min(p["prod"], 95.0) * 0.55)
+            else:
+                role_mpg_delta += min(14.0, (diff / max(12.0, p["mpg"])) * min(p["prod"], 70.0) * 0.35)
 
     # Surplus/crowding relief for moving redundant players
     surplus_relief = sum(4.5 for p in out_players if p["surplus"])
