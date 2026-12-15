@@ -178,9 +178,17 @@ def build_pick_dcf_table(pick_model: dict, r: float = DISCOUNT_RATE) -> dict[int
             exp_sal = float(row.get("expected_salary") or 0.0)
             costs = [exp_sal / 4.0] * 4
 
-        # Typical rookie production ramp across Years 1..4 summing to cum_prod
+        # Typical rookie production ramp across Years 1..4 summing to cum_prod,
+        # re-baselined to the exact same empirical -1.65 Net replacement floor & 1.44x cap rescale
+        # (using Jensen-corrected expected active minutes so bust outcomes don't over-deduct hits).
         ramp = [0.16, 0.24, 0.29, 0.31]
-        prods = [cum_prod * w for w in ramp]
+        min_ramp = [0.80, 0.95, 1.08, 1.17]
+        exp_mins = 2050.0 * math.exp(-0.042 * (slot - 1))
+        prods = []
+        for p_old, mr in zip([cum_prod * w for w in ramp], min_ramp):
+            dpt = 7_350_000.0 * (exp_mins * mr / 2000.0)
+            deduct = min(p_old * 0.55, REPLACEMENT_DELTA * dpt)
+            prods.append(max(0.0, p_old - deduct) * PROD_RESCALE)
         assets_03 = [max(0.0, (1.0 + K_PAYROLL) * p - K_PAYROLL * c) for p, c in zip(prods, costs)]
 
         # Years 0..3 discounted at 8%
