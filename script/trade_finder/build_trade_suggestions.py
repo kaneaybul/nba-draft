@@ -330,9 +330,9 @@ def build_team_profiles(inp):
 
         players.sort(key=lambda x: -x["val"])
 
-        # Objective team-specific roster-slot shadow price S_slot = mean of #11..#13 players
+        # Objective team-specific roster-slot shadow price S_slot = mean of #11..#13 players (0 floor for thin teams)
         marginal_slice = [max(0.0, p["val"]) for p in players[10:13]]
-        s_slot = round(max(2.5, min(16.0, sum(marginal_slice) / len(marginal_slice))) if marginal_slice else 6.0, 2)
+        s_slot = round(max(0.0, min(16.0, sum(marginal_slice) / len(marginal_slice))) if marginal_slice else 0.0, 2)
 
         # Build tradeable picks with clean human-readable labels
         picks = []

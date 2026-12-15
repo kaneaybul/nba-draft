@@ -23,6 +23,19 @@ DISCOUNT_RATE = 0.08
 REPORTING_CAP = 164_961_000.0
 METHOD_V22 = "dcf8-career-payroll-0.8-v22"
 
+# Empirical replacement-floor shift (-2.61 -> -1.65 Net, matching #11-#13 bench median)
+# with cap-conserving production rescale (M=1.44 keeps league total production == NBA cap).
+REPLACEMENT_DELTA = 0.96
+PROD_RESCALE = 1.44
+
+# Exact infinite-regress fixed point for payroll opportunity cost:
+# k = (f * alpha) / (1 + f * (1 - alpha))
+# where f = 0.612 (empirical 2026-27 discretionary fill above salary floor)
+# and alpha = 0.858 (empirical paid-veteran production / salary).
+FILL_RATE_F = 0.612
+MARKET_ALPHA = 0.858
+K_PAYROLL = (FILL_RATE_F * MARKET_ALPHA) / (1.0 + FILL_RATE_F * (1.0 - MARKET_ALPHA))  # ~0.4833
+
 
 def _norm_name(name: str) -> str:
     s = unicodedata.normalize("NFKD", str(name or "")).encode("ascii", "ignore").decode().lower()
@@ -168,7 +181,7 @@ def build_pick_dcf_table(pick_model: dict, r: float = DISCOUNT_RATE) -> dict[int
         # Typical rookie production ramp across Years 1..4 summing to cum_prod
         ramp = [0.16, 0.24, 0.29, 0.31]
         prods = [cum_prod * w for w in ramp]
-        assets_03 = [max(0.0, 1.8 * p - 0.8 * c) for p, c in zip(prods, costs)]
+        assets_03 = [max(0.0, (1.0 + K_PAYROLL) * p - K_PAYROLL * c) for p, c in zip(prods, costs)]
 
         # Years 0..3 discounted at 8%
         dcf_03 = sum(a / ((1.0 + r) ** i) for i, a in enumerate(assets_03))
@@ -346,28 +359,43 @@ def price_player_dcf(
             det["dcf"] = {"rate": r, "mode": "unsigned_draft_right", "ratio": round(ratio, 4), "v21_value": old_val}
         return out
 
-    # 1. Years 0..4 exact live annual cash flows from asset_history, discounted at 8%/yr
-    # Year 0 keeps exact remaining-season exposure; Years 1..4 get full 1.0 exposure (no 4-yr cutoff).
+    # 1. Re-baseline annual production to empirical #11-#13 replacement floor (-1.65 Net, cap-conserved)
+    # and apply exact fixed-point payroll opportunity cost K_PAYROLL (~0.483), discounted at 8%/yr.
+    ab_map = {int(r["season"]): r for r in ((det.get("aging_basis") or {}).get("annual") or [])}
     yrs04_pv = 0.0
     yrs04_prod_pv = 0.0
+    rebased_annual = []
     for i, row in enumerate(annual):
+        yr = int(row["season"])
         exp = float(row.get("exposure", 1.0)) if i == 0 else 1.0
-        cf = float(row.get("asset", 0.0))
-        prod = float(row.get("production", 0.0))
+        p_old = float(row.get("production", 0.0))
+        a_old = float(row.get("asset", 0.0))
+        # Recover exact implied salary/cost from v21: a_old = 1.8*p_old - 0.8*c_old
+        c_old = (1.8 * p_old - a_old) / 0.8
+        ab_r = ab_map.get(yr)
+        dpt = float(ab_r["dollars_per_total"]) if ab_r else (p_old / 3.0 if p_old > 0 else 0.0)
+        p_new = max(0.0, p_old - REPLACEMENT_DELTA * dpt) * PROD_RESCALE if p_old > 0 else p_old
+        if p_old == 0.0 and a_old == 0.0:
+            cf = 0.0
+        else:
+            cf = (1.0 + K_PAYROLL) * p_new - K_PAYROLL * c_old
+        rebased_annual.append({"season": yr, "production": p_new, "asset": cf, "exposure": row.get("exposure", 1.0)})
         df = 1.0 / ((1.0 + r) ** i)
         yrs04_pv += cf * exp * df
-        yrs04_prod_pv += prod * exp * df
+        yrs04_prod_pv += p_new * exp * df
+
+    det["annual_values"] = rebased_annual
 
     # 2. Years 5..career_end (smooth aging + compounding retention until age 40 or PV < $150K)
-    last_prod = float(annual[-1].get("production", 0.0))
-    last_asset = max(0.0, float(annual[-1].get("asset", 0.0)))
+    last_prod = float(rebased_annual[-1].get("production", 0.0))
+    last_asset = max(0.0, float(rebased_annual[-1].get("asset", 0.0)))
     bird_ratio = min(1.05, max(0.45, last_asset / max(1_000_000.0, last_prod))) if last_prod > 1_000_000.0 else 0.55
     is_star = last_prod >= 30_000_000.0
 
     cur_prod = last_prod
     cur_surv = 1.0
-    cur_age = age + float(len(annual) - 1)
-    t = len(annual)
+    cur_age = age + float(len(rebased_annual) - 1)
+    t = len(rebased_annual)
     tail_pv = 0.0
     tail_prod_pv = 0.0
     while cur_age <= 40.0 and t <= 18:
