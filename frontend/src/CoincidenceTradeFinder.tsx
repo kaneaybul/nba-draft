@@ -37,6 +37,8 @@ type SuggestionSide = {
   val_net: number;
   slot_adj_net?: number;
   utility: number;
+  window_eq_delta?: number;
+  peak_year?: number;
   sal_delta: number;
   new_salary: number;
   ducks_tax: boolean;
@@ -72,6 +74,9 @@ type TeamProfile = {
   hard_cap: number | null;
   s_slot?: number;
   first_count: number;
+  window_eq?: number;
+  peak_year?: number;
+  window_nets?: number[];
   top_needs: string[];
   surplus_players: string[];
 };
@@ -194,10 +199,11 @@ export function CoincidenceTradeFinder({
       {profile && (
         <section className="ctf-profile">
           <div>
-            <span>Outlook &amp; Core</span>
+            <span>Championship Window</span>
             <strong>
-              {profile.record} ({profile.projected_wins.toFixed(0)}W proj)
-              {profile.core_age != null ? ` · Core age ${profile.core_age.toFixed(1)}` : ""}
+              {profile.record} ({profile.projected_wins.toFixed(0)}W)
+              {profile.peak_year != null ? ` · Peak ${profile.peak_year}` : ""}
+              {profile.window_eq != null ? ` (${profile.window_eq.toFixed(0)}% 6y eq.)` : ""}
             </strong>
           </div>
           <div>

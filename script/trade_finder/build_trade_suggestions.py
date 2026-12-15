@@ -238,6 +238,177 @@ def deficit_cost(skill_map: dict[str, float]) -> float:
     return cost
 
 
+WINDOW_HORIZON = 6  # Seasons t=0..5 (2027..2032)
+WINDOW_DISCOUNT = 1.0 / 1.08  # Matches v22 8% DCF discount rate
+PICK_RAMP = (0.35, 0.70, 0.92, 1.00, 1.00)
+
+
+def title_equity(net: float) -> float:
+    """Empirical NBA single-season championship probability (S-curve vs Team Net Rating).
+
+    Flat below +2 Net (treadmill/lottery), steepest between +4 and +7.5 Net (on-the-cusp
+    contenders), and flattening above +8.5 Net (juggernauts facing playoff/injury variance).
+    """
+    return 0.44 / (1.0 + math.exp(-(net - 6.8) / 1.85))
+
+
+def build_player_trajectory(p: dict) -> list[tuple[float, float, float]]:
+    """Precompute 6-year (net_t, mpg_t, ret_t) trajectory for a player using v22 aging physics."""
+    net = float(p["net"])
+    mpg = float(p["mpg"])
+    age = float(p["age"])
+    val = float(p["val"])
+    expiring = bool(p["expiring"])
+    sal29 = float(p.get("sal29") or 0.0)
+
+    traj = [(net, mpg, 1.0)]
+    ret = 1.0
+    for t in range(1, WINDOW_HORIZON):
+        a_prev = age + (t - 1)
+        # Empirical Net impact aging curve
+        if a_prev < 21.5:
+            net += 0.65 if val >= 50.0 else 0.42
+        elif a_prev < 23.5:
+            net += 0.42 if val >= 50.0 else 0.25
+        elif a_prev < 25.5:
+            net += 0.14 if val >= 40.0 else 0.06
+        elif a_prev < 28.5:
+            net -= 0.05
+        elif a_prev < 31.0:
+            net -= 0.24
+        elif a_prev < 33.5:
+            net -= 0.48
+        elif a_prev < 36.0:
+            net -= 0.80
+        else:
+            net -= 1.15
+        net = max(-4.5, min(9.5, net))
+
+        # Minutes progression
+        if a_prev < 24.5 and val >= 25.0:
+            mpg = min(34.5, mpg * 1.05 + 1.0)
+        elif a_prev >= 33.5:
+            mpg = max(6.0, mpg * 0.86)
+        elif a_prev >= 30.5:
+            mpg = max(8.0, mpg * 0.94)
+
+        # Contract control / incumbent retention probability
+        if t == 1:
+            if expiring:
+                ret = 0.66 if val >= 65.0 else (0.48 if val >= 15.0 else 0.30)
+            else:
+                ret = 0.96
+        elif t == 2:
+            if not expiring and sal29 > 0.5:
+                ret *= 0.95
+            else:
+                ret *= 0.90 if age <= 25.0 else (0.86 if val >= 65.0 else 0.78)
+        else:
+            ret *= 0.92 if age <= 25.0 else (0.88 if val >= 65.0 else 0.80)
+
+        traj.append((net, mpg, ret))
+    return traj
+
+
+def project_window_curve(
+    players: list[dict],
+    picks: list[dict],
+    base_offset: float,
+    active_sal: float,
+    committed28: float,
+    thresholds: dict,
+    own_2027_first_prob: float = 0.0,
+    mpg0_map: dict[str, float] | None = None,
+) -> dict:
+    """Project a team's 6-year Team Net Rating curve and discounted Championship Window Equity.
+
+    Unifies player aging/retention, 240-min rotation crowding, pick ramp & surplus-pick
+    congestion, dry-powder future optionality, and cap/apron backfill into one continuous curve.
+    """
+    cap_m = thresholds["cap"] / 1e6
+    apron2_m = thresholds["apron2"] / 1e6
+
+    # Cap/apron backfill quality for unfilled future rotation minutes
+    if active_sal > apron2_m or committed28 > apron2_m - 12.0:
+        backfill_net = -1.30  # Apron cliff: minimum-salary backfill only
+    elif committed28 < cap_m - 15.0:
+        backfill_net = -0.10  # Cap space flexibility to sign quality FAs
+    else:
+        backfill_net = -0.65  # Standard MLE / league-average backfill
+
+    roster_nets = []
+    for t in range(WINDOW_HORIZON):
+        # Playoff-weighted top rotation (240 total team minutes)
+        entries = []
+        for p in players:
+            net_t, mpg_t, ret_t = p["traj"][t]
+            if t == 0 and mpg0_map is not None:
+                mpg_t = mpg0_map.get(p["id"], mpg_t)
+            eff_m = mpg_t * ret_t
+            if eff_m >= 2.0:
+                entries.append((net_t, eff_m))
+        entries.sort(key=lambda x: -x[0])
+
+        used = 0.0
+        net_sum = 0.0
+        for net_t, eff_m in entries:
+            take = min(eff_m, 240.0 - used)
+            if take <= 0.0:
+                break
+            # Mild regression for low-minute bench samples so 18-mpg guards don't project as +5 starters
+            rel = min(1.0, (eff_m / 26.0) ** 0.5)
+            net_sum += (net_t * (0.65 + 0.35 * rel)) * take
+            used += take
+        if used < 240.0:
+            net_sum += backfill_net * (240.0 - used)
+        # 0.68 empirical translation from sum of individual Net ratings to actual Team Net Rating
+        r_net = 0.68 * (net_sum / 48.0) + base_offset * (0.65 ** t)
+        roster_nets.append(r_net)
+
+    # Own-2027-pick lottery feedback: losing in t=0 improves own 2027 1st value for t=1..5
+    own_27_bonus_val = 0.0
+    if own_2027_first_prob > 0.0 and roster_nets[0] < 2.0:
+        own_27_bonus_val = min(24.0, (2.0 - roster_nets[0]) * 3.0 * own_2027_first_prob)
+
+    raw_pick_net = [0.0] * WINDOW_HORIZON
+    for k in picks:
+        d = int(k["year"]) - 2027
+        k_val = float(k["val"])
+        if k["year"] == 2027 and k["round"] == 1 and own_27_bonus_val > 0.0:
+            k_val += own_27_bonus_val
+            own_27_bonus_val = 0.0
+        peak_net = k_val / 85.0  # #1 (~$180M) -> +2.12 Team Net; #10 (~$70M) -> +0.82; #30 -> +0.31
+        for t in range(1, WINDOW_HORIZON):
+            if t >= d + 1:
+                yr_in = min(len(PICK_RAMP) - 1, t - (d + 1))
+                raw_pick_net[t] += peak_net * PICK_RAMP[yr_in]
+            elif d >= 2 and t >= 3:
+                # Future picks (2029-2033) act as convertible dry powder in late window years
+                raw_pick_net[t] += peak_net * 0.36
+
+    nets = []
+    eqs = []
+    window_eq = 0.0
+    for t in range(WINDOW_HORIZON):
+        # Concave rotation congestion: 1-2 picks convert ~90%; hoarding 8+ 1sts hits diminishing returns
+        pick_boost = raw_pick_net[t] / (1.0 + raw_pick_net[t] / 6.5) if raw_pick_net[t] > 0.0 else 0.0
+        net_t = roster_nets[t] + pick_boost
+        eq_t = title_equity(net_t)
+        nets.append(round(net_t, 2))
+        eqs.append(round(eq_t, 4))
+        window_eq += (WINDOW_DISCOUNT ** t) * eq_t
+
+    peak_t = max(range(WINDOW_HORIZON), key=lambda i: eqs[i])
+    return {
+        "nets": nets,
+        "eqs": eqs,
+        "window_eq": window_eq,
+        "peak_year": 2027 + peak_t,
+        "near_eq": eqs[0] + WINDOW_DISCOUNT * eqs[1],
+        "far_eq": sum((WINDOW_DISCOUNT ** t) * eqs[t] for t in range(2, WINDOW_HORIZON)),
+    }
+
+
 def build_team_profiles(inp):
     thresholds = inp["thresholds"]
     team_proj = inp["team_proj"]
@@ -304,7 +475,7 @@ def build_team_profiles(inp):
                 for sk in SKILLS
             }
 
-            players.append({
+            p_obj = {
                 "id": aid,
                 "nba_id": nba_id,
                 "name": a["name"],
@@ -314,6 +485,7 @@ def build_team_profiles(inp):
                 "con_adj": round(con_adj_m, 2),
                 "sal27": round(sal27 / 1e6, 2),
                 "sal28": round(float(con.get("sal28") or 0.0) / 1e6, 2),
+                "sal29": round(float(con.get("sal29") or 0.0) / 1e6, 2),
                 "guaranteed28": round(float(con.get("guaranteed28") or 0.0) / 1e6, 2),
                 "kind28": con.get("kind28") or "unknown",
                 "expiring": bool(con.get("expiring", False)),
@@ -326,7 +498,9 @@ def build_team_profiles(inp):
                 "pos": primary_pos,
                 "pos_shares": pos_shares,
                 "skill_z": skill_z,
-            })
+            }
+            p_obj["traj"] = build_player_trajectory(p_obj)
+            players.append(p_obj)
 
         players.sort(key=lambda x: -x["val"])
 
@@ -380,11 +554,7 @@ def build_team_profiles(inp):
         top5 = sorted(players, key=lambda x: max(x["val"], x["prod"]), reverse=True)[:5]
         core_weights = [max(10.0, p["val"]) + 0.35 * max(0.0, p["prod"]) for p in top5]
         core_age = sum(p["age"] * w for p, w in zip(top5, core_weights)) / max(1.0, sum(core_weights))
-        # Continuous dials (no subjective rebuild/contender cliffs):
-        # 1. win_now in (0, 1): smooth logistic of projected wins centered at 41W
         win_now = round(1.0 / (1.0 + math.exp(-(proj_wins - 41.0) / 7.5)), 3)
-        # 2. pick_scarcity in [-1, 1]: pick-rich (10+ 1sts => -1.0) vs pick-starved (2 1sts => +1.0)
-        pick_scarcity = round(max(-1.0, min(1.0, (6.0 - first_count) / 4.0)), 3)
 
         deficits = {
             sk: round(-(float(tp.get(sk) or 0.0) - skill_means[sk]) / skill_stds[sk], 2)
@@ -414,11 +584,26 @@ def build_team_profiles(inp):
             hard_cap_m = round(apron1_line, 2)
         committed28 = round(sum(p["guaranteed28"] for p in players), 2)
 
+        # Anchor 6-year championship window trajectory to team's calibrated 2026-27 Net Rating
+        team_net_rating = round(float(tp.get("total") or 0.0), 2)
+        raw_win = project_window_curve(
+            players, picks, 0.0, active_sal, committed28, thresholds, own_2027_first_prob, base_mpg
+        )
+        base_offset = round(team_net_rating - raw_win["nets"][0], 3)
+        base_window = project_window_curve(
+            players, picks, base_offset, active_sal, committed28, thresholds, own_2027_first_prob, base_mpg
+        )
+        # Marginal TitleEquity leverage per +1.0 Team Net in each year t=0..5
+        marg_slopes = [
+            (WINDOW_DISCOUNT ** t) * (title_equity(base_window["nets"][t] + 0.5) - title_equity(base_window["nets"][t] - 0.5))
+            for t in range(WINDOW_HORIZON)
+        ]
+
         for p in players:
             is_rookie_gem = p["yoe"] == 0 and p["val"] >= 45.0
             is_young_star = (p["age"] <= 21.8 and p["val"] >= 62.0) or (p["age"] <= 23.8 and p["val"] >= 90.0)
             is_young_allstar = p["age"] <= 26.0 and p["prod"] >= 120.0
-            is_winning_mvp = win_now >= 0.55 and p["net"] >= 3.0 and p["val"] >= 90.0
+            is_winning_mvp = base_window["near_eq"] >= 0.14 and p["net"] >= 3.0 and p["val"] >= 90.0
             is_franchise = p["val"] >= 150.0 or (p["age"] <= 25.5 and p["val"] >= 115.0)
             if is_rookie_gem or is_young_star or is_young_allstar or is_winning_mvp or is_franchise:
                 p["role"] = "untouchable"
@@ -444,9 +629,8 @@ def build_team_profiles(inp):
             "projected_wins": round(proj_wins, 1),
             "win_now": win_now,
             "core_age": round(core_age, 1),
-            "pick_scarcity": pick_scarcity,
             "record": f"{act_wins}-{act_losses}",
-            "net_rating": round(float(tp.get("total") or 0.0), 2),
+            "net_rating": team_net_rating,
             "active_salary": round(active_sal, 2),
             "tax_over": tax_over,
             "apron1_room": apron1_room,
@@ -462,6 +646,9 @@ def build_team_profiles(inp):
             "top_need_labels": [SKILL_LABELS[s] for s in top_needs],
             "base_skills": base_skills,
             "base_deficit_cost": base_deficit_cost,
+            "base_offset": base_offset,
+            "base_window": base_window,
+            "marg_slopes": marg_slopes,
             "pos_need": pos_need,
             "players": players,
             "picks": sorted(picks, key=lambda x: -x["val"]),
@@ -538,29 +725,32 @@ def check_cba_legal(prof, out_players, in_players, thresholds):
 
 
 def player_fit_for_team(prof, p):
-    """Fast heuristic fit for building the sparse desire graph using continuous team dials."""
+    """Fast heuristic fit for building the sparse desire graph using 6-year Championship Window slopes."""
     sk_dot = sum(max(0.0, prof["deficits"][sk]) * p["skill_z"][sk] for sk in SKILLS) / 3.0
     pos_fit = prof["pos_need"][p["pos"]] * 4.0
     mpg_scale = min(1.15, max(0.35, p["mpg"] / 28.0))
     synergy = (sk_dot * 4.5 + pos_fit) * mpg_scale
 
-    win_now = prof["win_now"]
-    age_gap = p["age"] - prof["core_age"]
+    # Dot player's 6-year trajectory against team's marginal TitleEquity slope in each season t=0..5
+    slopes = prof["marg_slopes"]
+    win_fit = 0.0
+    for t in range(WINDOW_HORIZON):
+        net_t, mpg_t, ret_t = p["traj"][t]
+        contrib = (net_t + 0.65) * (mpg_t * ret_t / 48.0)
+        win_fit += slopes[t] * contrib * 180.0
 
-    # Smooth win-now impact vs core-age timeline fit
-    timeline_bonus = win_now * p["net"] * 5.8
-    if p["age"] <= 21.5 and p["net"] < -0.5:
-        timeline_bonus -= win_now * 7.0
-    if age_gap <= 2.0 and p["val"] >= 25.0:
-        timeline_bonus += (1.0 - win_now) * min(10.0, 5.0 + max(0.0, 2.0 - age_gap) * 1.4)
-    elif age_gap > 2.5:
-        timeline_bonus -= (1.0 - win_now) * min(12.0, (age_gap - 2.5) * 2.2)
+    # Young/prime controlled upside bonus when a team's window peaks in t=2..5
+    far_share = prof["base_window"]["far_eq"] / max(0.02, prof["base_window"]["window_eq"])
+    if p["age"] <= 26.5 and not p["expiring"] and p["val"] >= 25.0:
+        win_fit += far_share * min(7.0, (27.0 - p["age"]) * 1.4)
+    elif p["age"] >= 31.0 and p["expiring"]:
+        win_fit -= far_share * 6.0
 
-    return synergy + timeline_bonus
+    return synergy + win_fit
 
 
 def score_team_utility(prof, out_players, in_players, out_picks, in_picks, thresholds, cba_method=""):
-    """Compute non-zero-sum GM utility with S_slot displacement, role minutes, deficit synergy, and continuous team dials."""
+    """Compute non-zero-sum GM utility: Fit (skill & role) + Cap + Pick/Player Window Timing + Value."""
     tax_line = thresholds["tax"] / 1e6
     apron1_line = thresholds["apron1"] / 1e6
 
@@ -598,62 +788,21 @@ def score_team_utility(prof, out_players, in_players, out_picks, in_picks, thres
         diff = new_m - p["mpg"]
         in_role_notes[p["id"]] = new_m
         if p["val"] > 0 and abs(diff) >= 2.5:
-            # Upward role unlocks untapped production; downward role compresses it
             role_mpg_delta += max(-12.0, min(14.0, (diff / max(12.0, p["mpg"])) * min(p["prod"], 70.0) * 0.35))
 
     # Surplus/crowding relief for moving redundant players
     surplus_relief = sum(4.5 for p in out_players if p["surplus"])
     synergy_total = skill_synergy + role_mpg_delta + surplus_relief
 
-    # 3. Continuous Timeline & Pick-Scarcity Alignment (no hard rebuild/contender cliffs)
-    win_now = prof["win_now"]
-    core_age = prof["core_age"]
-    pick_in_val = sum(k["val"] for k in in_picks)
-    pick_out_val = sum(k["val"] for k in out_picks)
-    net_delta = sum(p["net"] * min(1.1, post_mpg.get(p["id"], p["mpg"]) / 28.0) for p in in_players) - sum(
-        p["net"] * min(1.1, p["mpg"] / 28.0) for p in out_players
-    )
-
-    # Smoothly blends win-now playoff value (+6.5*win_now) with own-2027 lottery incentive (-3.5*(1-win_now)*own_1st)
-    net_weight = 6.5 * win_now - 3.5 * (1.0 - win_now) * prof["own_2027_first_prob"]
-    timeline_delta = max(-10.0, min(16.0, net_delta * net_weight))
-
-    # Pick preference: picks are always liquid currency when received (never negative for sellers),
-    # while pick-rich teams (pick_scarcity < 0) are happy to spend surplus picks on prime/young fits.
-    prime_in_val = sum(max(0.0, p["val"]) for p in in_players if p["age"] <= 29.5 and not p["expiring"])
-    eff_pick_out = max(0.0, pick_out_val - prime_in_val)
-    pick_in_pref = max(0.02, 0.12 * (0.5 - win_now) + 0.06 * max(0.0, prof["pick_scarcity"]))
-    pick_out_pref = max(0.0, 0.12 * (0.5 - win_now) + 0.08 * prof["pick_scarcity"])
-    timeline_delta += pick_in_val * pick_in_pref - eff_pick_out * pick_out_pref
-
-    # Smooth contract/age alignment relative to team's core_age
-    for p in out_players:
-        if p["age"] >= core_age + 3.0 and p["sal27"] >= 22.0 and p["con_adj"] < -30.0:
-            timeline_delta += (1.0 - win_now) * 10.0
-    for p in in_players:
-        if p["age"] >= 30.5 and not p["expiring"]:
-            timeline_delta -= (1.0 - win_now) * 7.0
-
-    # Only penalize low-win teams burning 1sts when acquiring pure expiring rentals or age >= 30 vets
-    # (Young/prime multi-year upgrades like JJJ, Fox, Sharpe, Giddey, Suggs are realistic consolidation moves!)
-    out_firsts = sum(1 for k in out_picks if k["round"] == 1)
-    if out_firsts > 0 and not any(p["age"] <= 29.5 and not p["expiring"] and p["val"] >= 20.0 for p in in_players):
-        timeline_delta -= ((1.0 - win_now) ** 2) * 18.0 * out_firsts
-
-    # 4. Own-Pick Return Premium (Stepien unlock + pivot insurance)
-    own_pick_bonus = 0.0
-    returned_own = []
-    for k in in_picks:
-        if k["origin"] == prof["team"]:
-            own_pick_bonus += k["val"] * (0.35 if k["round"] == 1 else 0.18)
-            returned_own.append(f"{k['year']} own {'1st' if k['round'] == 1 else '2nd'}")
-
-    # 5. Multi-Year Cap & Tax Utility
+    # 3. Multi-Year Cap & Tax State (needed for both cap utility and future window backfill)
     out_sal = sum(p["sal27"] for p in out_players)
     in_sal = sum(p["sal27"] for p in in_players)
     sal_delta = in_sal - out_sal
     old_sal = prof["active_salary"]
     new_sal = old_sal + sal_delta
+    g28_delta = sum(p["guaranteed28"] for p in in_players) - sum(p["guaranteed28"] for p in out_players)
+    new_committed28 = prof["committed28"] + g28_delta
+
     cap_delta = 0.0
     ducks_tax = old_sal > tax_line and new_sal <= tax_line + 0.05
     unlocks_apron = (apron1_line - old_sal) < 3.0 and (apron1_line - new_sal) >= 7.5
@@ -665,15 +814,47 @@ def score_team_utility(prof, out_players, in_players, out_picks, in_picks, thres
     if unlocks_apron:
         cap_delta += 11.0
 
-    g28_delta = sum(p["guaranteed28"] for p in in_players) - sum(p["guaranteed28"] for p in out_players)
     if prof["committed28"] >= 165.0 and g28_delta < -4.0:
         cap_delta += min(14.0, -g28_delta * 0.45)
     elif prof["committed28"] <= 135.0 and g28_delta > 12.0:
         cap_delta -= min(10.0, (g28_delta - 10.0) * 0.35)
 
+    # 4. Unified 6-Year Championship Window Optimization (zero team boxes!)
+    out_pick_ids = {k["id"] for k in out_picks}
+    post_picks = [k for k in prof["picks"] if k["id"] not in out_pick_ids] + list(in_picks)
+    post_own_27 = prof["own_2027_first_prob"]
+    for k in out_picks:
+        if k["year"] == 2027 and k["round"] == 1 and k["origin"] == prof["team"]:
+            post_own_27 = max(0.0, post_own_27 - k["prob"])
+    for k in in_picks:
+        if k["year"] == 2027 and k["round"] == 1 and k["origin"] == prof["team"]:
+            post_own_27 = min(1.0, post_own_27 + k["prob"])
+
+    post_window = project_window_curve(
+        post_roster,
+        post_picks,
+        prof["base_offset"],
+        new_sal,
+        new_committed28,
+        thresholds,
+        post_own_27,
+        post_mpg,
+    )
+    window_eq_delta = post_window["window_eq"] - prof["base_window"]["window_eq"]
+    # +1.0% discounted 6-year title equity (~0.01) = +$1.7M GM utility (balanced with fit/cap/value)
+    window_utility = max(-24.0, min(26.0, window_eq_delta * 170.0))
+
+    # 5. Own-Pick Return Premium (Stepien unlock + pivot insurance)
+    own_pick_bonus = 0.0
+    returned_own = []
+    for k in in_picks:
+        if k["origin"] == prof["team"]:
+            own_pick_bonus += k["val"] * (0.35 if k["round"] == 1 else 0.18)
+            returned_own.append(f"{k['year']} own {'1st' if k['round'] == 1 else '2nd'}")
+
     # Effective tradeable value includes objective roster-slot displacement
     slot_adjusted_val = raw_val + slot_utility
-    total_u = 0.72 * slot_adjusted_val + synergy_total + timeline_delta + own_pick_bonus + cap_delta
+    total_u = 0.72 * slot_adjusted_val + synergy_total + window_utility + own_pick_bonus + cap_delta
 
     # Crisp GM reasons
     reasons = []
@@ -685,10 +866,11 @@ def score_team_utility(prof, out_players, in_players, out_picks, in_picks, thres
         reasons.append(cba_method)
     if returned_own:
         reasons.append(f"Regains {', '.join(returned_own)}")
+    if window_eq_delta >= 0.012:
+        reasons.append(f"+{window_eq_delta * 100:.1f}% title equity (peak {post_window['peak_year']})")
     if slot_utility >= 8.0 and in_players:
         top_in = max(in_players, key=lambda x: x["val"])
         reasons.append(f"Consolidates into {top_in['name']} (frees roster slots)")
-    # Highlight meaningful role unlock
     for p in in_players:
         nm_mpg = in_role_notes.get(p["id"], p["mpg"])
         if nm_mpg >= p["mpg"] + 3.5 and p["val"] >= 20.0:
@@ -711,6 +893,9 @@ def score_team_utility(prof, out_players, in_players, out_picks, in_picks, thres
         "slot_adj_net": round(slot_adjusted_val, 1),
         "slot_utility": round(slot_utility, 1),
         "synergy": round(synergy_total, 1),
+        "window_utility": round(window_utility, 1),
+        "window_eq_delta": round(window_eq_delta * 100.0, 2),
+        "peak_year": post_window["peak_year"],
         "cap_utility": round(cap_delta, 1),
         "sal_delta": round(sal_delta, 2),
         "new_salary": round(new_sal, 2),
@@ -939,6 +1124,8 @@ def generate_trades(profiles, thresholds):
                 "val_net": sc["val_net"],
                 "slot_adj_net": sc["slot_adj_net"],
                 "utility": sc["utility"],
+                "window_eq_delta": sc["window_eq_delta"],
+                "peak_year": sc["peak_year"],
                 "sal_delta": sc["sal_delta"],
                 "new_salary": sc["new_salary"],
                 "ducks_tax": sc["ducks_tax"],
@@ -1190,6 +1377,9 @@ def main():
             "hard_cap": p["hard_cap"],
             "s_slot": p["s_slot"],
             "first_count": p["first_count"],
+            "window_eq": round(p["base_window"]["window_eq"] * 100.0, 1),
+            "peak_year": p["base_window"]["peak_year"],
+            "window_nets": p["base_window"]["nets"],
             "top_needs": p["top_need_labels"],
             "surplus_players": [x["name"] for x in p["players"] if x["surplus"]][:4],
         }
