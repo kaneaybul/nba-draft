@@ -618,24 +618,26 @@ def score_team_utility(prof, out_players, in_players, out_picks, in_picks, thres
     net_weight = 6.5 * win_now - 3.5 * (1.0 - win_now) * prof["own_2027_first_prob"]
     timeline_delta = max(-10.0, min(16.0, net_delta * net_weight))
 
-    # Pick preference blends win_now and diminishing marginal utility of draft capital (pick_scarcity)
-    # Offset outgoing picks by incoming core-age talent so consolidating picks for young fits isn't penalized
-    core_young_in_val = sum(max(0.0, p["val"]) for p in in_players if p["age"] <= core_age + 1.5)
-    eff_pick_out = max(0.0, pick_out_val - core_young_in_val)
-    pick_pref = 0.14 * (0.5 - win_now) + 0.08 * prof["pick_scarcity"]
-    timeline_delta += (pick_in_val - eff_pick_out) * pick_pref
+    # Pick preference: picks are always liquid currency when received (never negative for sellers),
+    # while pick-rich teams (pick_scarcity < 0) are happy to spend surplus picks on prime/young fits.
+    prime_in_val = sum(max(0.0, p["val"]) for p in in_players if p["age"] <= 29.5 and not p["expiring"])
+    eff_pick_out = max(0.0, pick_out_val - prime_in_val)
+    pick_in_pref = max(0.02, 0.12 * (0.5 - win_now) + 0.06 * max(0.0, prof["pick_scarcity"]))
+    pick_out_pref = max(0.0, 0.12 * (0.5 - win_now) + 0.08 * prof["pick_scarcity"])
+    timeline_delta += pick_in_val * pick_in_pref - eff_pick_out * pick_out_pref
 
     # Smooth contract/age alignment relative to team's core_age
     for p in out_players:
         if p["age"] >= core_age + 3.0 and p["sal27"] >= 22.0 and p["con_adj"] < -30.0:
             timeline_delta += (1.0 - win_now) * 10.0
     for p in in_players:
-        if p["age"] >= core_age + 4.0 and not p["expiring"]:
-            timeline_delta -= (1.0 - win_now) * 8.0
+        if p["age"] >= 30.5 and not p["expiring"]:
+            timeline_delta -= (1.0 - win_now) * 7.0
 
-    # Smoothly penalize low-win teams burning 1st-rounders when not acquiring core-age talent
+    # Only penalize low-win teams burning 1sts when acquiring pure expiring rentals or age >= 30 vets
+    # (Young/prime multi-year upgrades like JJJ, Fox, Sharpe, Giddey, Suggs are realistic consolidation moves!)
     out_firsts = sum(1 for k in out_picks if k["round"] == 1)
-    if out_firsts > 0 and not any(p["age"] <= core_age + 1.5 and p["val"] >= 25.0 for p in in_players):
+    if out_firsts > 0 and not any(p["age"] <= 29.5 and not p["expiring"] and p["val"] >= 20.0 for p in in_players):
         timeline_delta -= ((1.0 - win_now) ** 2) * 18.0 * out_firsts
 
     # 4. Own-Pick Return Premium (Stepien unlock + pivot insurance)
