@@ -248,13 +248,16 @@ WINDOW_DISCOUNT = 1.0 / 1.08  # Matches v22 8% DCF discount rate
 PICK_RAMP = (0.35, 0.70, 0.92, 1.00, 1.00)
 
 
-def title_equity(net: float) -> float:
-    """Empirical NBA single-season championship probability (S-curve vs Team Net Rating).
+def title_equity(net: float, t: int = 0) -> float:
+    """Expected NBA single-season championship probability E[Title(Net_t + eps_t)].
 
-    Flat below +2 Net (treadmill/lottery), steepest between +4 and +7.5 Net (on-the-cusp
-    contenders), and flattening above +8.5 Net (juggernauts facing playoff/injury variance).
+    At t=0 (sigma=0), the curve is sharp: flat below +2 Net, steepest at +4..+7.5 Net,
+    flattening above +8.5 Net. For future seasons t=1..5, roster/breakout/lottery
+    uncertainty widens the expected S-curve smoothly so building a 2029-2032 core
+    genuinely increases championship tail odds.
     """
-    return 0.44 / (1.0 + math.exp(-(net - 6.8) / 1.85))
+    scale_t = math.sqrt(1.85 ** 2 + (1.35 * math.sqrt(max(0, t))) ** 2)
+    return 0.44 / (1.0 + math.exp(-(net - 6.5) / scale_t))
 
 
 def build_player_trajectory(p: dict) -> list[tuple[float, float, float]]:
@@ -401,7 +404,7 @@ def project_window_curve(
         # Concave rotation congestion: 1-2 picks convert ~90%; hoarding 8+ 1sts hits diminishing returns
         pick_boost = raw_pick_net[t] / (1.0 + raw_pick_net[t] / 6.5) if raw_pick_net[t] > 0.0 else 0.0
         net_t = roster_nets[t] + pick_boost
-        eq_t = title_equity(net_t)
+        eq_t = title_equity(net_t, t)
         nets.append(round(net_t, 2))
         eqs.append(round(eq_t, 4))
         window_eq += (WINDOW_DISCOUNT ** t) * eq_t
@@ -603,7 +606,7 @@ def build_team_profiles(inp):
         )
         # Marginal TitleEquity leverage per +1.0 Team Net in each year t=0..5
         marg_slopes = [
-            (WINDOW_DISCOUNT ** t) * (title_equity(base_window["nets"][t] + 0.5) - title_equity(base_window["nets"][t] - 0.5))
+            (WINDOW_DISCOUNT ** t) * (title_equity(base_window["nets"][t] + 0.5, t) - title_equity(base_window["nets"][t] - 0.5, t))
             for t in range(WINDOW_HORIZON)
         ]
 
@@ -829,7 +832,9 @@ def score_team_utility(prof, out_players, in_players, out_picks, in_picks, thres
     if prof["committed28"] >= 165.0 and g28_delta < -4.0:
         cap_delta += min(14.0, -g28_delta * 0.45)
     elif prof["committed28"] <= 135.0 and g28_delta > 12.0:
-        cap_delta -= min(10.0, (g28_delta - 10.0) * 0.35)
+        bad_g28 = sum(p["guaranteed28"] for p in in_players if p["val"] < 5.0)
+        if bad_g28 > 10.0:
+            cap_delta -= min(10.0, (bad_g28 - 10.0) * 0.35)
 
     # 4. Unified 6-Year Championship Window Optimization (zero team boxes!)
     out_pick_ids = {k["id"] for k in out_picks}
@@ -963,10 +968,19 @@ def select_picks_to_balance(sender_prof, receiver_prof, target_val, max_picks=2,
 def find_salary_matchers(prof, target_sal, exclude_ids=(), max_players=2, allow_core=False, prefer_expiring=False):
     allowed_roles = {"tradable", "filler", "min_filler"} | ({"core"} if allow_core else set())
     pool = [p for p in prof["players"] if p["id"] not in exclude_ids and p["role"] in allowed_roles]
+    must_match_100 = prof["apron1_room"] < -0.05
+    is_apron2 = prof["apron2_room"] < -0.05
+    if is_apron2:
+        max_players = 1  # 2nd apron teams cannot aggregate outgoing salaries
     candidates = []
 
+    def sal_ok(s: float, tol: float) -> bool:
+        if must_match_100:
+            return (target_sal - 0.05) <= s <= target_sal + max(10.0, tol)
+        return abs(s - target_sal) <= tol
+
     for p in pool:
-        if abs(p["sal27"] - target_sal) <= max(7.5, target_sal * 0.45):
+        if sal_ok(p["sal27"], max(7.5, target_sal * 0.45)):
             pen = (12.0 if p["role"] == "core" else 0.0) + (-4.0 if prefer_expiring and p["expiring"] else 0.0)
             candidates.append(([p], abs(p["sal27"] - target_sal) + pen))
 
@@ -974,28 +988,28 @@ def find_salary_matchers(prof, target_sal, exclude_ids=(), max_players=2, allow_
         small_pool = sorted(
             pool,
             key=lambda p: (p["role"] == "core", not (prefer_expiring and p["expiring"]), abs(p["sal27"] - target_sal * 0.5)),
-        )[:10]
+        )[:12]
         for i in range(len(small_pool)):
             for j in range(i + 1, len(small_pool)):
                 a, b = small_pool[i], small_pool[j]
                 s = a["sal27"] + b["sal27"]
-                if abs(s - target_sal) <= max(7.0, target_sal * 0.35):
+                if sal_ok(s, max(7.0, target_sal * 0.35)):
                     pen = 3.0 + (12.0 if a["role"] == "core" or b["role"] == "core" else 0.0)
                     if prefer_expiring and a["expiring"] and b["expiring"]:
                         pen -= 4.0
                     candidates.append(([a, b], abs(s - target_sal) + pen))
 
-    if max_players >= 3 or target_sal >= 32.0:
+    if (max_players >= 3 or target_sal >= 32.0) and not is_apron2:
         tri_pool = sorted(
             pool,
             key=lambda p: (p["role"] == "core", not (prefer_expiring and p["expiring"]), abs(p["sal27"] - target_sal / 3.0)),
-        )[:8]
+        )[:9]
         for i in range(len(tri_pool)):
             for j in range(i + 1, len(tri_pool)):
                 for k in range(j + 1, len(tri_pool)):
                     a, b, c = tri_pool[i], tri_pool[j], tri_pool[k]
                     s = a["sal27"] + b["sal27"] + c["sal27"]
-                    if abs(s - target_sal) <= max(7.0, target_sal * 0.25):
+                    if sal_ok(s, max(7.0, target_sal * 0.25)):
                         pen = 6.0 + (12.0 if "core" in (a["role"], b["role"], c["role"]) else 0.0)
                         if prefer_expiring and sum(1 for x in (a, b, c) if x["expiring"]) >= 2:
                             pen -= 4.0
@@ -1026,12 +1040,27 @@ def generate_trades(profiles, thresholds):
     for a in teams:
         pa = profiles[a]
         win_now = pa["win_now"]
+        # Compute team's realistic max reachable incoming salary (tradable + core matchers or exception)
+        trad_sals = sorted([x["sal27"] for x in pa["players"] if x["role"] in ("tradable", "filler", "min_filler")], reverse=True)
+        core_sals = sorted([x["sal27"] for x in pa["players"] if x["role"] == "core"], reverse=True)
+        max_ex = pa["exceptions"][0][1] if pa["exceptions"] else 0.0
+        if pa["apron2_room"] < -0.05:
+            max_reach = max(trad_sals[:1] + core_sals[:1] + [0.0])
+        elif pa["apron1_room"] < -0.05:
+            max_reach = max(sum(trad_sals[:3]), (core_sals[0] if core_sals else 0.0))
+        else:
+            base_match = max(sum(trad_sals[:2]), (core_sals[0] if core_sals else 0.0))
+            max_reach = max(max_ex, base_match * 1.25 + 7.5)
+
+        all_cands = []
         for b in teams:
             if a == b:
                 continue
             pb = profiles[b]
             for p in pb["players"]:
                 if p["role"] == "untouchable":
+                    continue
+                if p["sal27"] > max_reach + 0.5:
                     continue
                 # Allow blocked high-value young players (e.g. 12-15 mpg surplus) and high-impact vets for win-now teams
                 if p["mpg"] < 12.0 and not (p["val"] >= 35.0 and p["surplus"]):
@@ -1058,10 +1087,14 @@ def generate_trades(profiles, thresholds):
                 talent_term = win_now * win_talent + (1.0 - win_now) * val_talent
 
                 score = fit + avail_boost + talent_term
-                if score >= 8.0:
-                    desires[a].append((score, b, p))
-        desires[a].sort(key=lambda x: -x[0])
-        desires[a] = desires[a][:14]
+                if score >= 7.5:
+                    all_cands.append((score, b, p))
+        all_cands.sort(key=lambda x: -x[0])
+        # Diversify desires: top 8 overall + top 8 mid-tier/MLE targets (<= $22M) so max stars don't crowd out real upgrades
+        top_star = all_cands[:8]
+        seen_ids = {x[2]["id"] for x in top_star}
+        top_mid = [x for x in all_cands if x[2]["sal27"] <= 22.0 and x[2]["id"] not in seen_ids][:8]
+        desires[a] = top_star + top_mid
 
     raw_deals = []
 
@@ -1171,7 +1204,7 @@ def generate_trades(profiles, thresholds):
     seen_2 = set()
     for a in teams:
         pa = profiles[a]
-        for _, b, p_b in desires[a][:10]:
+        for _, b, p_b in desires[a]:
             pair_key = (a, b, p_b["id"])
             if pair_key in seen_2:
                 continue
@@ -1179,29 +1212,32 @@ def generate_trades(profiles, thresholds):
 
             # 1A. Pure Exception / Cap-Space Absorption (Buyer sends picks only, no players out!)
             if p_b["sal27"] <= 16.8:
-                a_picks = select_picks_to_balance(pa, profiles[b], p_b["val"], max_picks=2)
-                if a_picks:
-                    legs = {
-                        a: {"out_players": [], "in_players": [p_b], "out_picks": a_picks, "in_picks": []},
-                        b: {"out_players": [p_b], "in_players": [], "out_picks": [], "in_picks": a_picks},
-                    }
-                    deal = package_deal("2-team", legs, shakeup=(p_b["role"] == "core"))
-                    if deal:
-                        raw_deals.append(deal)
+                for bid_prem in (0.0, 14.0):
+                    a_picks = select_picks_to_balance(pa, profiles[b], p_b["val"] + bid_prem, max_picks=2)
+                    if a_picks:
+                        legs = {
+                            a: {"out_players": [], "in_players": [p_b], "out_picks": a_picks, "in_picks": []},
+                            b: {"out_players": [p_b], "in_players": [], "out_picks": [], "in_picks": a_picks},
+                        }
+                        deal = package_deal("2-team", legs, shakeup=(p_b["role"] == "core"))
+                        if deal:
+                            raw_deals.append(deal)
 
             # 1B. Buyer (Expiring/Filler Matching Salary + Picks) -> Seller
             exp_matchers = find_salary_matchers(pa, p_b["sal27"], max_players=2, allow_core=False, prefer_expiring=True)
             for a_out in exp_matchers[:3]:
                 gap = p_b["val"] - sum(p["val"] for p in a_out)
-                a_picks = select_picks_to_balance(pa, profiles[b], gap, max_picks=2) if gap > 10.0 else []
-                b_picks = select_picks_to_balance(profiles[b], pa, -gap, max_picks=2) if gap < -10.0 else []
-                legs = {
-                    a: {"out_players": a_out, "in_players": [p_b], "out_picks": a_picks, "in_picks": b_picks},
-                    b: {"out_players": [p_b], "in_players": a_out, "out_picks": b_picks, "in_picks": a_picks},
-                }
-                deal = package_deal("2-team", legs, shakeup=(p_b["role"] == "core"))
-                if deal:
-                    raw_deals.append(deal)
+                for bid_prem in (0.0, 14.0):
+                    adj_gap = gap + bid_prem
+                    a_picks = select_picks_to_balance(pa, profiles[b], adj_gap, max_picks=2) if adj_gap > 10.0 else []
+                    b_picks = select_picks_to_balance(profiles[b], pa, -adj_gap, max_picks=2) if adj_gap < -10.0 else []
+                    legs = {
+                        a: {"out_players": a_out, "in_players": [p_b], "out_picks": a_picks, "in_picks": b_picks},
+                        b: {"out_players": [p_b], "in_players": a_out, "out_picks": b_picks, "in_picks": a_picks},
+                    }
+                    deal = package_deal("2-team", legs, shakeup=(p_b["role"] == "core"))
+                    if deal:
+                        raw_deals.append(deal)
 
             # 1C. Challenge Swap (Core-for-Core or Starter-for-Starter)
             core_matchers = find_salary_matchers(pa, p_b["sal27"], max_players=1, allow_core=True, prefer_expiring=False)
