@@ -1376,19 +1376,47 @@ def generate_trades(profiles, thresholds):
                             if deal:
                                 raw_deals.append(deal)
 
-            # 1C. Challenge Swap (Core-for-Core or Starter-for-Starter)
-            core_matchers = find_salary_matchers(pa, p_b["sal27"], max_players=1, allow_core=True, prefer_expiring=False)
-            for a_out in core_matchers[:2]:
-                if a_out[0]["role"] != "core":
-                    continue
-                gap = p_b["val"] - a_out[0]["val"]
+            # 1C. Challenge Swap & 2-for-1 Depth Retool (1 or 2 quality rotation/core players + optional balancing pick)
+            core_matchers = find_salary_matchers(pa, p_b["sal27"], max_players=2, allow_core=True, prefer_expiring=False)
+            # Prioritize quality multi-player depth packages alongside 1-for-1 core swaps
+            quality_matchers = [
+                m for m in core_matchers
+                if (len(m) == 1 and m[0]["role"] == "core")
+                or (len(m) == 2 and all(x["val"] >= 18.0 for x in m))
+            ]
+            # Also explicitly check top 2-player positive-value combos matching salary for depth retools
+            if p_b["val"] >= 30.0 and pa["apron2_room"] >= -0.05:
+                pos_rot = sorted(
+                    [x for x in pa["players"] if x["val"] >= 18.0 and x["sal27"] < p_b["sal27"] + 5.0],
+                    key=lambda x: -x["val"],
+                )[:10]
+                must_100 = pa["apron1_room"] < -0.05
+                for i in range(len(pos_rot)):
+                    for j in range(i + 1, len(pos_rot)):
+                        x, y = pos_rot[i], pos_rot[j]
+                        s = x["sal27"] + y["sal27"]
+                        if must_100:
+                            ok_s = (p_b["sal27"] - 0.05) <= s <= p_b["sal27"] + 12.0
+                        else:
+                            ok_s = abs(s - p_b["sal27"]) <= max(7.5, p_b["sal27"] * 0.35)
+                        if ok_s:
+                            quality_matchers.append([x, y])
+            seen_m = set()
+            dedup_m = []
+            for m in quality_matchers:
+                k = tuple(sorted(x["id"] for x in m))
+                if k not in seen_m:
+                    seen_m.add(k)
+                    dedup_m.append(m)
+            for a_out in dedup_m[:4]:
+                gap = p_b["val"] - sum(x["val"] for x in a_out)
                 a_picks = select_picks_to_balance(pa, profiles[b], gap, max_picks=6) if gap > 12.0 else []
                 b_picks = select_picks_to_balance(profiles[b], pa, -gap, max_picks=6) if gap < -12.0 else []
                 legs = {
                     a: {"out_players": a_out, "in_players": [p_b], "out_picks": a_picks, "in_picks": b_picks},
                     b: {"out_players": [p_b], "in_players": a_out, "out_picks": b_picks, "in_picks": a_picks},
                 }
-                deal = package_deal("2-team", legs, shakeup=True)
+                deal = package_deal("2-team", legs, shakeup=(p_b["role"] == "core" or any(x["role"] == "core" for x in a_out)))
                 if deal:
                     raw_deals.append(deal)
 
