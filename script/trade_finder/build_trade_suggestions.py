@@ -243,8 +243,9 @@ def deficit_cost(skill_map: dict[str, float]) -> float:
     return cost
 
 
-WINDOW_HORIZON = 6  # Seasons t=0..5 (2027..2032)
+WINDOW_HORIZON = 5  # Active window seasons t=0..4 (2027..2031); Years 5-9+ captured by V_future(K_future)
 WINDOW_DISCOUNT = 1.0 / 1.08  # Matches v22 8% DCF discount rate
+CONTINUATION_DISCOUNT = WINDOW_DISCOUNT ** WINDOW_HORIZON  # ~0.6806
 PICK_RAMP = (0.35, 0.70, 0.92, 1.00, 1.00)
 
 
@@ -252,16 +253,30 @@ def title_equity(net: float, t: int = 0) -> float:
     """Expected NBA single-season championship probability E[Title(Net_t + eps_t)].
 
     At t=0 (sigma=0), the curve is sharp: flat below +2 Net, steepest at +4..+7.5 Net,
-    flattening above +8.5 Net. For future seasons t=1..5, roster/breakout/lottery
-    uncertainty widens the expected S-curve smoothly so building a 2029-2032 core
-    genuinely increases championship tail odds.
+    flattening above +8.5 Net. For future seasons t=1..4, roster/breakout/lottery
+    uncertainty widens the expected S-curve smoothly.
     """
     scale_t = math.sqrt(1.85 ** 2 + (1.35 * math.sqrt(max(0, t))) ** 2)
     return 0.44 / (1.0 + math.exp(-(net - 6.5) / scale_t))
 
 
+def young_core_weight(age: float) -> float:
+    """Smooth fraction of a player's value that carries into Years 5-9+ window capital (zero hard cliffs)."""
+    return 1.0 / (1.0 + math.exp((age - 25.0) / 1.8))
+
+
+def future_window_equity(k_future: float) -> float:
+    """Smooth concave Years 5-9+ championship equity as a function of storable future capital ($M).
+
+    Steep when K_future is low (treadmill teams tearing down to open a path), flattening when
+    K_future is already huge (pick-rich teams facing diminishing returns on hoarding more picks).
+    """
+    k_pos = max(0.0, k_future)
+    return 0.85 * (1.0 - math.exp(-k_pos / 550.0))
+
+
 def build_player_trajectory(p: dict) -> list[tuple[float, float, float]]:
-    """Precompute 6-year (net_t, mpg_t, ret_t) trajectory for a player using v22 aging physics."""
+    """Precompute 5-year (net_t, mpg_t, ret_t) trajectory for a player using v22 aging physics."""
     net = float(p["net"])
     mpg = float(p["mpg"])
     age = float(p["age"])
@@ -328,21 +343,22 @@ def project_window_curve(
     own_2027_first_prob: float = 0.0,
     mpg0_map: dict[str, float] | None = None,
 ) -> dict:
-    """Project a team's 6-year Team Net Rating curve and discounted Championship Window Equity.
+    """2-term Bellman Championship Window Model: Active Window (t=0..4) + Future Continuation (Years 5-9+).
 
-    Unifies player aging/retention, 240-min rotation crowding, pick ramp & surplus-pick
-    congestion, dry-powder future optionality, and cap/apron backfill into one continuous curve.
+    - Active Window (t=0..4): strict 5x48 positional Net curve + empirical TitleEquity S-curve.
+    - Future Continuation (Years 5-9+): concave V_future(K_future) over time-agnostic draft picks,
+      smoothly age-weighted young core players, own-pick lottery optionality, and long-term cap health.
     """
     cap_m = thresholds["cap"] / 1e6
     apron2_m = thresholds["apron2"] / 1e6
 
-    # Cap/apron backfill quality for unfilled future rotation minutes
+    # Smooth cap/apron backfill quality for unfilled future rotation minutes
     if active_sal > apron2_m or committed28 > apron2_m - 12.0:
-        backfill_net = -1.30  # Apron cliff: minimum-salary backfill only
+        backfill_net = -1.30
     elif committed28 < cap_m - 15.0:
-        backfill_net = -0.10  # Cap space flexibility to sign quality FAs
+        backfill_net = -0.10
     else:
-        backfill_net = -0.65  # Standard MLE / league-average backfill
+        backfill_net = -0.65
 
     roster_nets = []
     for t in range(WINDOW_HORIZON):
@@ -376,47 +392,63 @@ def project_window_curve(
         r_net = 0.68 * (net_sum / 48.0) + base_offset * (0.65 ** t)
         roster_nets.append(r_net)
 
-    # Own-2027-pick lottery feedback: losing in t=0 improves own 2027 1st value for t=1..5
+    # Own-2027-pick lottery feedback: losing in t=0 improves own 2027 1st value for both Active & Future windows
     own_27_bonus_val = 0.0
     if own_2027_first_prob > 0.0 and roster_nets[0] < 2.0:
         own_27_bonus_val = min(24.0, (2.0 - roster_nets[0]) * 3.0 * own_2027_first_prob)
 
     raw_pick_net = [0.0] * WINDOW_HORIZON
+    pick_capital = own_27_bonus_val
     for k in picks:
         d = int(k["year"]) - 2027
         k_val = float(k["val"])
+        pick_capital += k_val
         if k["year"] == 2027 and k["round"] == 1 and own_27_bonus_val > 0.0:
             k_val += own_27_bonus_val
             own_27_bonus_val = 0.0
-        peak_net = k_val / 85.0  # #1 (~$180M) -> +2.12 Team Net; #10 (~$70M) -> +0.82; #30 -> +0.31
+        peak_net = k_val / 85.0
         for t in range(1, WINDOW_HORIZON):
             if t >= d + 1:
                 yr_in = min(len(PICK_RAMP) - 1, t - (d + 1))
                 raw_pick_net[t] += peak_net * PICK_RAMP[yr_in]
-            elif d >= 2 and t >= 3:
-                # Future picks (2029-2033) act as convertible dry powder in late window years
-                raw_pick_net[t] += peak_net * 0.36
 
     nets = []
     eqs = []
-    window_eq = 0.0
+    active_eq = 0.0
     for t in range(WINDOW_HORIZON):
-        # Concave rotation congestion: 1-2 picks convert ~90%; hoarding 8+ 1sts hits diminishing returns
+        # Concave rotation congestion for picks ramping inside Years 0..4
         pick_boost = raw_pick_net[t] / (1.0 + raw_pick_net[t] / 6.5) if raw_pick_net[t] > 0.0 else 0.0
         net_t = roster_nets[t] + pick_boost
         eq_t = title_equity(net_t, t)
         nets.append(round(net_t, 2))
         eqs.append(round(eq_t, 4))
-        window_eq += (WINDOW_DISCOUNT ** t) * eq_t
+        active_eq += (WINDOW_DISCOUNT ** t) * eq_t
+
+    # Time-agnostic Future Window Capital (Years 5-9+): picks + smoothly age-weighted young core - toxic dead money
+    young_core_cap = 0.0
+    bad_money_drag = 0.0
+    for p in players:
+        v = float(p["val"])
+        if v > 0.0:
+            young_core_cap += 0.72 * v * young_core_weight(float(p["age"]))
+        elif v < 0.0 and float(p["guaranteed28"]) > 0.0:
+            bad_money_drag += 0.45 * (-v)
+
+    k_future = max(0.0, pick_capital + young_core_cap - bad_money_drag)
+    future_eq = CONTINUATION_DISCOUNT * future_window_equity(k_future)
+    total_window_eq = active_eq + future_eq
 
     peak_t = max(range(WINDOW_HORIZON), key=lambda i: eqs[i])
     return {
         "nets": nets,
         "eqs": eqs,
-        "window_eq": window_eq,
-        "peak_year": 2027 + peak_t,
+        "active_eq": active_eq,
+        "future_eq": future_eq,
+        "k_future": round(k_future, 1),
+        "window_eq": total_window_eq,
+        "peak_year": 2027 + peak_t if active_eq >= future_eq * 0.45 else 2032,
         "near_eq": eqs[0] + WINDOW_DISCOUNT * eqs[1],
-        "far_eq": sum((WINDOW_DISCOUNT ** t) * eqs[t] for t in range(2, WINDOW_HORIZON)),
+        "far_eq": sum((WINDOW_DISCOUNT ** t) * eqs[t] for t in range(2, WINDOW_HORIZON)) + future_eq,
     }
 
 
@@ -736,13 +768,13 @@ def check_cba_legal(prof, out_players, in_players, thresholds):
 
 
 def player_fit_for_team(prof, p):
-    """Fast heuristic fit for building the sparse desire graph using 6-year Championship Window slopes."""
+    """Fast heuristic fit for building the sparse desire graph using smooth 2-term Bellman gradients."""
     sk_dot = sum(max(0.0, prof["deficits"][sk]) * p["skill_z"][sk] for sk in SKILLS) / 3.0
     pos_fit = prof["pos_need"][p["pos"]] * 4.0
     mpg_scale = min(1.15, max(0.35, p["mpg"] / 28.0))
     synergy = (sk_dot * 4.5 + pos_fit) * mpg_scale
 
-    # Dot player's 6-year trajectory against team's marginal TitleEquity slope in each season t=0..5
+    # 1. Active Window (t=0..4) marginal TitleEquity gradient
     slopes = prof["marg_slopes"]
     win_fit = 0.0
     for t in range(WINDOW_HORIZON):
@@ -750,12 +782,11 @@ def player_fit_for_team(prof, p):
         contrib = (net_t + 0.65) * (mpg_t * ret_t / 48.0)
         win_fit += slopes[t] * contrib * 180.0
 
-    # Young/prime controlled upside bonus when a team's window peaks in t=2..5
-    far_share = prof["base_window"]["far_eq"] / max(0.02, prof["base_window"]["window_eq"])
-    if p["age"] <= 26.5 and not p["expiring"] and p["val"] >= 25.0:
-        win_fit += far_share * min(7.0, (27.0 - p["age"]) * 1.4)
-    elif p["age"] >= 31.0 and p["expiring"]:
-        win_fit -= far_share * 6.0
+    # 2. Future Window (Years 5-9+) smooth continuation-value gradient: d(delta^5 * V_future)/dK
+    k_cur = prof["base_window"]["k_future"]
+    dk_slope = CONTINUATION_DISCOUNT * (0.85 / 550.0) * math.exp(-k_cur / 550.0)
+    k_contrib = 0.72 * max(0.0, p["val"]) * young_core_weight(p["age"])
+    win_fit += dk_slope * k_contrib * 140.0
 
     return synergy + win_fit
 
