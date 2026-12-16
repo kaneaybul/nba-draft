@@ -1328,10 +1328,11 @@ def generate_trades(profiles, thresholds):
                             raw_deals.append(deal)
 
             # 1B. Buyer (Expiring/Filler Matching Salary + Picks) -> Seller
+            prems = (0.0, 14.0, 26.0) if p_b["val"] >= 110.0 else (0.0, 14.0)
             exp_matchers = find_salary_matchers(pa, p_b["sal27"], max_players=2, allow_core=False, prefer_expiring=True)
             for a_out in exp_matchers[:3]:
                 gap = p_b["val"] - sum(p["val"] for p in a_out)
-                for bid_prem in (0.0, 14.0):
+                for bid_prem in prems:
                     adj_gap = gap + bid_prem
                     a_picks = select_picks_to_balance(pa, profiles[b], adj_gap, max_picks=6) if adj_gap > 10.0 else []
                     b_picks = select_picks_to_balance(profiles[b], pa, -adj_gap, max_picks=6) if adj_gap < -10.0 else []
@@ -1342,6 +1343,38 @@ def generate_trades(profiles, thresholds):
                     deal = package_deal("2-team", legs, shakeup=(p_b["role"] == "core"))
                     if deal:
                         raw_deals.append(deal)
+
+            # 1B-Prospect. Buyer (Promising Young Prospect as Value Currency + Matching Salary + Picks) -> Seller
+            if p_b["val"] >= 60.0:
+                young_prospects = sorted(
+                    [
+                        yp for yp in pa["players"]
+                        if yp["age"] <= 24.5 and 28.0 <= yp["val"] < p_b["val"] - 10.0 and yp["sal27"] <= 18.0
+                    ],
+                    key=lambda x: -x["val"],
+                )[:3]
+                for yp in young_prospects:
+                    rem_sal = max(0.0, p_b["sal27"] - yp["sal27"])
+                    if rem_sal <= 3.5:
+                        rem_opts = [[]]
+                    else:
+                        rem_opts = find_salary_matchers(
+                            pa, rem_sal, exclude_ids={yp["id"]}, max_players=2, allow_core=False, prefer_expiring=True
+                        )[:2]
+                    for rem in rem_opts:
+                        a_out = [yp] + rem
+                        gap = p_b["val"] - sum(p["val"] for p in a_out)
+                        for bid_prem in prems:
+                            adj_gap = gap + bid_prem
+                            a_picks = select_picks_to_balance(pa, profiles[b], adj_gap, max_picks=6) if adj_gap > 10.0 else []
+                            b_picks = select_picks_to_balance(profiles[b], pa, -adj_gap, max_picks=6) if adj_gap < -10.0 else []
+                            legs = {
+                                a: {"out_players": a_out, "in_players": [p_b], "out_picks": a_picks, "in_picks": b_picks},
+                                b: {"out_players": [p_b], "in_players": a_out, "out_picks": b_picks, "in_picks": a_picks},
+                            }
+                            deal = package_deal("2-team", legs, shakeup=(p_b["role"] == "core"))
+                            if deal:
+                                raw_deals.append(deal)
 
             # 1C. Challenge Swap (Core-for-Core or Starter-for-Starter)
             core_matchers = find_salary_matchers(pa, p_b["sal27"], max_players=1, allow_core=True, prefer_expiring=False)
@@ -1467,9 +1500,33 @@ def generate_trades(profiles, thresholds):
                         if deal:
                             raw_deals.append(deal)
 
+    # Multi-bidder star auction clearing: a seller won't accept >$12M less raw value for a >=$80M star
+    # when a competing CBA-legal bid from another team is already offering more on the table.
+    best_seller_val = {}
+    for d in raw_deals:
+        for t, s in d["sides"].items():
+            for op in s["out_players"]:
+                if op["val"] >= 80.0:
+                    pid = op["id"]
+                    if pid not in best_seller_val or s["val_net"] > best_seller_val[pid]:
+                        best_seller_val[pid] = s["val_net"]
+
+    auction_deals = []
+    for d in raw_deals:
+        outbid = False
+        for t, s in d["sides"].items():
+            for op in s["out_players"]:
+                if op["val"] >= 80.0 and s["val_net"] < best_seller_val.get(op["id"], -999.0) - 12.0:
+                    outbid = True
+                    break
+            if outbid:
+                break
+        if not outbid:
+            auction_deals.append(d)
+
     # Deduplicate by core_sig keeping highest (min_utility, avg_utility)
     best_by_sig = {}
-    for d in raw_deals:
+    for d in auction_deals:
         sig = d["core_sig"]
         prev = best_by_sig.get(sig)
         if prev is None or (d["min_utility"], d["avg_utility"]) > (prev["min_utility"], prev["avg_utility"]):
