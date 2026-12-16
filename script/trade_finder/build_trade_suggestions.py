@@ -924,13 +924,14 @@ def score_team_utility(prof, out_players, in_players, out_picks, in_picks, thres
         contend_frac = min(1.0, prof["base_window"]["near_eq"] / 0.16)
         window_utility -= (1.0 - contend_frac) * 14.0 * out_firsts
 
-    # 5. Own-Pick Return Premium (Stepien unlock + pivot insurance)
+    # 5. Own-Pick Return Premium (Stepien unlock + pivot insurance, capped so it can't create $25M+ raw discounts)
     own_pick_bonus = 0.0
     returned_own = []
     for k in in_picks:
         if k["origin"] == prof["team"]:
-            own_pick_bonus += k["val"] * (0.35 if k["round"] == 1 else 0.18)
+            own_pick_bonus += k["val"] * (0.15 if k["round"] == 1 else 0.08)
             returned_own.append(f"{k['year']} own {'1st' if k['round'] == 1 else '2nd'}")
+    own_pick_bonus = min(14.0, own_pick_bonus)
 
     # Effective tradeable value includes objective roster-slot displacement
     slot_adjusted_val = raw_val + slot_utility
@@ -998,7 +999,7 @@ def select_picks_to_balance(sender_prof, receiver_prof, target_val, max_picks=6,
 
     def eff_val(k):
         slot_cost = 0.85 * rec_slot if k["round"] == 2 else 0.5 * rec_slot
-        own_mult = 1.30 if k["origin"] == receiver_team else 1.0
+        own_mult = 1.12 if k["origin"] == receiver_team else 1.0
         return max(2.0, (k["val"] - slot_cost * 0.5) * own_mult)
 
     best_combo = []
