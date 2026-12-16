@@ -519,10 +519,18 @@ def build_team_profiles(inp):
             prod_m = float(det.get("peak_production") or 0.0) / 1e6
             con_adj_m = float(det.get("contract_adjustment") or 0.0) / 1e6
 
-            pos_shares = {p: float(imp.get(POS_KEYS[p]) or 0.0) for p in POSITIONS}
-            if sum(pos_shares.values()) <= 0.01:
-                pos_shares["SF"] = 1.0
-            primary_pos = max(POSITIONS, key=lambda p: pos_shares[p])
+            raw_pos = {p: float(imp.get(POS_KEYS[p]) or 0.0) for p in POSITIONS}
+            if sum(raw_pos.values()) <= 0.01:
+                raw_pos["SF"] = 1.0
+            primary_pos = max(POSITIONS, key=lambda p: raw_pos[p])
+            # Adjacent-position flex bleed (guards/wings slide 1 spot; pure C bleeds only 12% to PF; PG never bleeds to C)
+            bleed_pairs = (("PG", "SG", 0.22), ("SG", "SF", 0.25), ("SF", "PF", 0.25), ("PF", "C", 0.12))
+            flex = dict(raw_pos)
+            for p1, p2, w in bleed_pairs:
+                flex[p1] += raw_pos[p2] * w
+                flex[p2] += raw_pos[p1] * w
+            f_tot = sum(flex.values()) or 1.0
+            pos_shares = {p: flex[p] / f_tot for p in POSITIONS}
 
             skill_z = {
                 sk: max(-2.5, min(2.5, (float(imp.get(sk) or 0.0) - p_sk_mean[sk]) / p_sk_std[sk]))
@@ -655,14 +663,7 @@ def build_team_profiles(inp):
         ]
 
         for p in players:
-            is_rookie_gem = p["yoe"] == 0 and p["val"] >= 45.0
-            is_young_star = (p["age"] <= 21.8 and p["val"] >= 62.0) or (p["age"] <= 23.8 and p["val"] >= 90.0)
-            is_young_allstar = p["age"] <= 26.0 and p["prod"] >= 120.0
-            is_winning_mvp = base_window["near_eq"] >= 0.14 and p["net"] >= 3.0 and p["val"] >= 90.0
-            is_franchise = p["val"] >= 150.0 or (p["age"] <= 25.5 and p["val"] >= 115.0)
-            if is_rookie_gem or is_young_star or is_young_allstar or is_winning_mvp or is_franchise:
-                p["role"] = "untouchable"
-            elif p["val"] >= 70.0 or (p["prod"] >= 80.0 and p["net"] >= 1.2):
+            if p["val"] >= 70.0 or (p["prod"] >= 80.0 and p["net"] >= 1.2):
                 p["role"] = "core"
             elif p["val"] >= 20.0 or p["mpg"] >= 19.0:
                 p["role"] = "tradable"
@@ -673,9 +674,9 @@ def build_team_profiles(inp):
 
             age_mismatch = (1.0 - win_now) * max(0.0, p["age"] - core_age - 2.0)
             p["surplus"] = (
-                (pos_need[p["pos"]] < -0.35 and p["role"] != "untouchable")
+                (pos_need[p["pos"]] < -0.35)
                 or (age_mismatch >= 2.0 and p["sal27"] >= 15.0)
-                or (tax_over > 5.0 and p["sal27"] >= 20.0 and p["role"] != "untouchable")
+                or (tax_over > 5.0 and p["sal27"] >= 20.0)
             )
 
         profiles[t] = {
@@ -834,8 +835,14 @@ def score_team_utility(prof, out_players, in_players, out_picks, in_picks, thres
     post_skills = roster_skill_profile(post_roster, post_mpg)
     post_deficit_cost = deficit_cost(post_skills)
 
-    # Positive = reduced team skill deficits; Negative = worsened an existing weakness (e.g. losing only passer!)
-    skill_synergy = (prof["base_deficit_cost"] - post_deficit_cost) * 18.0
+    # Positive = reduced team skill deficits; Negative = worsened a weakness, scaled smoothly by near-term contention
+    # so contenders protect playoff holes 100% while pick-sellers aren't blocked by losing 2026-27 skills
+    raw_skill_syn = (prof["base_deficit_cost"] - post_deficit_cost) * 18.0
+    if raw_skill_syn < 0.0:
+        contend_syn_w = 0.25 + 0.75 * min(1.0, prof["base_window"]["near_eq"] / 0.14)
+        skill_synergy = raw_skill_syn * contend_syn_w
+    else:
+        skill_synergy = raw_skill_syn
 
     # Role-upgrade bonus/penalty for incoming players gaining or losing minutes on the new team
     role_mpg_delta = 0.0
@@ -852,8 +859,8 @@ def score_team_utility(prof, out_players, in_players, out_picks, in_picks, thres
                 # Only count role-unlock upside for multi-year players or immediate contenders
                 role_mpg_delta += min(14.0, (diff / max(12.0, p["mpg"])) * min(p["prod"], 70.0) * 0.35)
 
-    # Surplus/crowding relief for moving redundant players
-    surplus_relief = sum(4.5 for p in out_players if p["surplus"])
+    # Smooth positional crowding relief for moving players from over-stocked positions
+    surplus_relief = sum(min(5.0, max(0.0, -prof["pos_need"][p["pos"]]) * 4.5) for p in out_players)
     synergy_total = skill_synergy + role_mpg_delta + surplus_relief
 
     # 3. Multi-Year Cap & Tax State (needed for both cap utility and future window backfill)
@@ -979,22 +986,25 @@ def score_team_utility(prof, out_players, in_players, out_picks, in_picks, thres
     }
 
 
-def select_picks_to_balance(sender_prof, receiver_prof, target_val, max_picks=2, used_ids=()):
-    """Choose 0..max_picks from sender to approximate target_val, accounting for receiver's S_slot on 2nds."""
+def select_picks_to_balance(sender_prof, receiver_prof, target_val, max_picks=6, used_ids=()):
+    """Choose 0..max_picks from sender to approximate target_val (supports 4-6 pick superstar hauls)."""
     if target_val <= 8.0:
         return []
     receiver_team = receiver_prof["team"]
     rec_slot = receiver_prof["s_slot"]
     avail = [k for k in sender_prof["picks"] if k["id"] not in used_ids]
+    if not avail:
+        return []
 
     def eff_val(k):
-        # Account for receiver's roster-slot cost on 2nd-round picks & own-pick return bonus
         slot_cost = 0.85 * rec_slot if k["round"] == 2 else 0.5 * rec_slot
         own_mult = 1.30 if k["origin"] == receiver_team else 1.0
         return max(2.0, (k["val"] - slot_cost * 0.5) * own_mult)
 
     best_combo = []
     best_err = abs(target_val)
+
+    # 1. Exact single-pick check
     for k in avail:
         ev = eff_val(k)
         err = abs(target_val - ev) - (6.0 if k["origin"] == receiver_team else 0.0)
@@ -1002,7 +1012,8 @@ def select_picks_to_balance(sender_prof, receiver_prof, target_val, max_picks=2,
             best_err = err
             best_combo = [k]
 
-    if max_picks >= 2 and target_val >= 28.0:
+    # 2. Exact 2-pick check
+    if max_picks >= 2 and target_val >= 24.0:
         top_avail = sorted(
             avail,
             key=lambda k: (k["origin"] != receiver_team, k["round"] == 2, abs(eff_val(k) - target_val * 0.55)),
@@ -1018,6 +1029,44 @@ def select_picks_to_balance(sender_prof, receiver_prof, target_val, max_picks=2,
                 if err < best_err and (a["val"] + b["val"]) <= target_val + 26.0:
                     best_err = err
                     best_combo = [a, b]
+
+    # 3. Multi-pick haul builder (3..max_picks) for big star trades (e.g. 4-6 picks!)
+    if max_picks >= 3 and target_val >= 65.0:
+        # Sort prioritizing receiver's own picks, then 1st-rounders by value descending
+        pool = sorted(
+            avail,
+            key=lambda k: (k["origin"] != receiver_team, k["round"] == 2, -eff_val(k)),
+        )
+        chosen = []
+        used_own_1st_yrs = set()
+        ev_sum = 0.0
+        raw_sum = 0.0
+        for k in pool:
+            if len(chosen) >= max_picks:
+                break
+            # Basic Stepien guard: don't trade two own 1sts in consecutive years
+            if k["round"] == 1 and k["origin"] == sender_prof["team"]:
+                if (k["year"] - 1) in used_own_1st_yrs or (k["year"] + 1) in used_own_1st_yrs or k["year"] in used_own_1st_yrs:
+                    continue
+            ev = eff_val(k)
+            if raw_sum + k["val"] > target_val + 26.0:
+                continue
+            new_err = abs(target_val - (ev_sum + ev))
+            if new_err < abs(target_val - ev_sum) - 3.0:
+                chosen.append(k)
+                ev_sum += ev
+                raw_sum += k["val"]
+                if k["round"] == 1 and k["origin"] == sender_prof["team"]:
+                    used_own_1st_yrs.add(k["year"])
+                if abs(target_val - ev_sum) <= 8.0:
+                    break
+        if len(chosen) >= 2:
+            own_boost = 7.0 if any(x["origin"] == receiver_team for x in chosen) else 0.0
+            err = abs(target_val - ev_sum) - own_boost
+            if err < best_err:
+                best_err = err
+                best_combo = chosen
+
     return best_combo
 
 
@@ -1146,11 +1195,13 @@ def generate_trades(profiles, thresholds):
                 if score >= 7.5:
                     all_cands.append((score, b, p))
         all_cands.sort(key=lambda x: -x[0])
-        # Diversify desires: top 8 overall + top 8 mid-tier/MLE targets (<= $22M) so max stars don't crowd out real upgrades
-        top_star = all_cands[:8]
-        seen_ids = {x[2]["id"] for x in top_star}
-        top_mid = [x for x in all_cands if x[2]["sal27"] <= 22.0 and x[2]["id"] not in seen_ids][:8]
-        desires[a] = top_star + top_mid
+        # Stratify search across 3 market tiers so $300M MVPs don't crowd out $50-140M starters & MLE fits
+        top_super = [x for x in all_cands if x[2]["val"] >= 140.0][:6]
+        seen_ids = {x[2]["id"] for x in top_super}
+        top_starter = [x for x in all_cands if 45.0 <= x[2]["val"] < 140.0 and x[2]["id"] not in seen_ids][:8]
+        seen_ids.update(x[2]["id"] for x in top_starter)
+        top_mid = [x for x in all_cands if x[2]["sal27"] <= 18.0 and x[2]["id"] not in seen_ids][:6]
+        desires[a] = top_super + top_starter + top_mid
 
     raw_deals = []
 
@@ -1269,7 +1320,7 @@ def generate_trades(profiles, thresholds):
             # 1A. Pure Exception / Cap-Space Absorption (Buyer sends picks only, no players out!)
             if p_b["sal27"] <= 16.8:
                 for bid_prem in (0.0, 14.0):
-                    a_picks = select_picks_to_balance(pa, profiles[b], p_b["val"] + bid_prem, max_picks=2)
+                    a_picks = select_picks_to_balance(pa, profiles[b], p_b["val"] + bid_prem, max_picks=6)
                     if a_picks:
                         legs = {
                             a: {"out_players": [], "in_players": [p_b], "out_picks": a_picks, "in_picks": []},
@@ -1285,8 +1336,8 @@ def generate_trades(profiles, thresholds):
                 gap = p_b["val"] - sum(p["val"] for p in a_out)
                 for bid_prem in (0.0, 14.0):
                     adj_gap = gap + bid_prem
-                    a_picks = select_picks_to_balance(pa, profiles[b], adj_gap, max_picks=2) if adj_gap > 10.0 else []
-                    b_picks = select_picks_to_balance(profiles[b], pa, -adj_gap, max_picks=2) if adj_gap < -10.0 else []
+                    a_picks = select_picks_to_balance(pa, profiles[b], adj_gap, max_picks=6) if adj_gap > 10.0 else []
+                    b_picks = select_picks_to_balance(profiles[b], pa, -adj_gap, max_picks=6) if adj_gap < -10.0 else []
                     legs = {
                         a: {"out_players": a_out, "in_players": [p_b], "out_picks": a_picks, "in_picks": b_picks},
                         b: {"out_players": [p_b], "in_players": a_out, "out_picks": b_picks, "in_picks": a_picks},
@@ -1301,8 +1352,8 @@ def generate_trades(profiles, thresholds):
                 if a_out[0]["role"] != "core":
                     continue
                 gap = p_b["val"] - a_out[0]["val"]
-                a_picks = select_picks_to_balance(pa, profiles[b], gap, max_picks=2) if gap > 12.0 else []
-                b_picks = select_picks_to_balance(profiles[b], pa, -gap, max_picks=2) if gap < -12.0 else []
+                a_picks = select_picks_to_balance(pa, profiles[b], gap, max_picks=6) if gap > 12.0 else []
+                b_picks = select_picks_to_balance(profiles[b], pa, -gap, max_picks=6) if gap < -12.0 else []
                 legs = {
                     a: {"out_players": a_out, "in_players": [p_b], "out_picks": a_picks, "in_picks": b_picks},
                     b: {"out_players": [p_b], "in_players": a_out, "out_picks": b_picks, "in_picks": a_picks},
@@ -1407,8 +1458,8 @@ def generate_trades(profiles, thresholds):
                         a_gap = (p_b["val"] + sum(x["val"] for x in b_to_a_extra) + sum(x["val"] for x in c_to_a_extra)) - sum(x["val"] for x in a_out)
                         b_gap = p_c["val"] - (p_b["val"] + sum(x["val"] for x in b_extra) + sum(x["val"] for x in b_to_a_extra))
 
-                        a_picks_to_c = select_picks_to_balance(profiles[a], profiles[c], a_gap, max_picks=2) if a_gap > 10.0 else []
-                        b_picks_to_c = select_picks_to_balance(profiles[b], profiles[c], b_gap, max_picks=2) if b_gap > 12.0 else []
+                        a_picks_to_c = select_picks_to_balance(profiles[a], profiles[c], a_gap, max_picks=6) if a_gap > 10.0 else []
+                        b_picks_to_c = select_picks_to_balance(profiles[b], profiles[c], b_gap, max_picks=6) if b_gap > 12.0 else []
 
                         legs = {
                             a: {"out_players": a_out, "in_players": [p_b] + b_to_a_extra + c_to_a_extra, "out_picks": a_picks_to_c, "in_picks": []},
