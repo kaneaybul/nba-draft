@@ -166,12 +166,25 @@ def load_inputs():
     release_path = DATA_DIR / "asset_history_release.json"
     ah_ver = json.loads(release_path.read_text()).get("asset_history_version", "v22") if release_path.exists() else "v22"
     as_of_date = ""
+    raw_snaps_by_team = {}
     for path in sorted((DATA_DIR / "asset_history" / ah_ver / "teams").glob("*.json.gz")):
         with gzip.open(path, "rt") as f:
             d = json.load(f)
+        raw_snaps_by_team[d["team"]] = d["snapshots"]
         snap = d["snapshots"][-1]
         v21_teams[d["team"]] = snap
         as_of_date = max(as_of_date, snap.get("date", ""))
+
+    # Real NBA CBA 1-year re-acquisition restriction: track teams each player was on within 12 months
+    reacq_cutoff = f"{int(as_of_date[:4]) - 1}{as_of_date[4:]}" if len(as_of_date) >= 10 else "2025-12-15"
+    seen_teams_12m = defaultdict(set)
+    for tm, snaps in raw_snaps_by_team.items():
+        for sn in snaps:
+            if sn.get("date", "") < reacq_cutoff:
+                continue
+            for a in sn.get("assets", []):
+                if a.get("kind") == "player":
+                    seen_teams_12m[a["id"]].add(tm)
 
     return {
         "as_of": as_of_date,
@@ -184,6 +197,7 @@ def load_inputs():
         "team_proj": team_proj,
         "pick_meta": pick_meta,
         "v21_teams": v21_teams,
+        "seen_teams_12m": dict(seen_teams_12m),
     }
 
 
@@ -352,13 +366,10 @@ def project_window_curve(
     cap_m = thresholds["cap"] / 1e6
     apron2_m = thresholds["apron2"] / 1e6
 
-    # Smooth cap/apron backfill quality for unfilled future rotation minutes
-    if active_sal > apron2_m or committed28 > apron2_m - 12.0:
-        backfill_net = -1.30
-    elif committed28 < cap_m - 15.0:
-        backfill_net = -0.10
-    else:
-        backfill_net = -0.65
+    # Smooth cap/apron backfill quality for unfilled future rotation minutes (zero hard cliffs)
+    eff_sal = 0.45 * active_sal + 0.55 * committed28
+    sal_frac = max(0.0, min(1.0, (eff_sal - (cap_m - 25.0)) / max(1.0, (apron2_m - (cap_m - 25.0)))))
+    backfill_net = -0.25 - 0.95 * sal_frac  # Smoothly ranges from -0.25 (cap space) to -1.20 (2nd apron)
 
     roster_nets = []
     for t in range(WINDOW_HORIZON):
@@ -541,6 +552,7 @@ def build_team_profiles(inp):
                 "pos": primary_pos,
                 "pos_shares": pos_shares,
                 "skill_z": skill_z,
+                "prior_teams_12m": inp.get("seen_teams_12m", {}).get(aid, set()) - {t},
             }
             p_obj["traj"] = build_player_trajectory(p_obj)
             players.append(p_obj)
@@ -700,7 +712,10 @@ def build_team_profiles(inp):
 
 
 def check_cba_legal(prof, out_players, in_players, thresholds):
-    """Exact 2023 CBA salary matching, hard-cap, and exception/TPE absorption check (in $M)."""
+    """Exact 2023 CBA salary matching, hard-cap, 1-yr re-acquisition, and exception/TPE check (in $M)."""
+    for p in in_players:
+        if prof["team"] in p.get("prior_teams_12m", ()):
+            return False, "cba_reacquisition_1yr"
     cap = thresholds["cap"] / 1e6
     apron1 = thresholds["apron1"] / 1e6
     apron2 = thresholds["apron2"] / 1e6
@@ -833,7 +848,8 @@ def score_team_utility(prof, out_players, in_players, out_picks, in_picks, thres
             if diff < 0:
                 # Compressing a starter into a backup behind an existing star wastes real asset value
                 role_mpg_delta += max(-24.0, (diff / max(12.0, p["mpg"])) * min(p["prod"], 95.0) * 0.55)
-            else:
+            elif not p["expiring"] or prof["base_window"]["near_eq"] >= 0.12:
+                # Only count role-unlock upside for multi-year players or immediate contenders
                 role_mpg_delta += min(14.0, (diff / max(12.0, p["mpg"])) * min(p["prod"], 70.0) * 0.35)
 
     # Surplus/crowding relief for moving redundant players
@@ -860,7 +876,9 @@ def score_team_utility(prof, out_players, in_players, out_picks, in_picks, thres
     if unlocks_apron:
         cap_delta += 11.0
 
-    if prof["committed28"] >= 165.0 and g28_delta < -4.0:
+    # Only award extra 2027-28 cap relief if team actually faces 2027-28 tax/apron pressure
+    # (regular contract cost is already baked into v22 con_adj — don't double-count it!)
+    if prof["committed28"] >= tax_line - 5.0 and g28_delta < -4.0:
         cap_delta += min(14.0, -g28_delta * 0.45)
     elif prof["committed28"] <= 135.0 and g28_delta > 12.0:
         bad_g28 = sum(p["guaranteed28"] for p in in_players if p["val"] < 5.0)
@@ -889,8 +907,15 @@ def score_team_utility(prof, out_players, in_players, out_picks, in_picks, thres
         post_mpg,
     )
     window_eq_delta = post_window["window_eq"] - prof["base_window"]["window_eq"]
-    # +1.0% discounted 6-year title equity (~0.01) = +$1.7M GM utility (balanced with fit/cap/value)
+    # +1.0% discounted franchise title equity (~0.01) = +$1.7M GM utility (balanced with fit/cap/value)
     window_utility = max(-24.0, min(26.0, window_eq_delta * 170.0))
+
+    # Smooth expiring-rental guard: paying 1st-round picks for an expiring rental only makes sense
+    # in proportion to your near-term title equity (otherwise you just wait for July FA!)
+    out_firsts = sum(1 for k in out_picks if k["round"] == 1)
+    if out_firsts > 0 and in_players and all(p["expiring"] for p in in_players):
+        contend_frac = min(1.0, prof["base_window"]["near_eq"] / 0.16)
+        window_utility -= (1.0 - contend_frac) * 14.0 * out_firsts
 
     # 5. Own-Pick Return Premium (Stepien unlock + pivot insurance)
     own_pick_bonus = 0.0
