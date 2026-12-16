@@ -1178,35 +1178,31 @@ def generate_trades(profiles, thresholds):
                 # Continuous market availability: boost gettable players, damp non-surplus young cores
                 avail_boost = 0.0
                 if p["surplus"]:
-                    avail_boost += 6.0
+                    avail_boost += 5.0
                 if p["age"] >= pb["core_age"] + 2.5:
-                    avail_boost += (1.0 - pb["win_now"]) * 6.0
+                    avail_boost += (1.0 - pb["win_now"]) * 5.0
                 if p["expiring"]:
-                    avail_boost += (1.0 - pb["win_now"]) * 4.5
+                    avail_boost += (1.0 - pb["win_now"]) * 4.0
                 if pb["tax_over"] > 5.0 and p["sal27"] >= 15.0:
                     avail_boost += 3.0
-                if not p["surplus"] and p["age"] <= pb["core_age"] + 1.0 and p["val"] >= 50.0:
-                    avail_boost -= 5.0
 
-                win_talent = min(11.0, max(0.0, p["net"] * 4.5)) + min(6.0, max(0.0, p["val"]) * 0.05)
-                val_talent = min(12.0, max(0.0, p["val"]) * 0.08)
-                talent_term = win_now * win_talent + (1.0 - win_now) * val_talent
-
-                score = fit + avail_boost + talent_term
-                if score >= 7.5:
+                score = fit + avail_boost
+                if score >= 6.0:
                     all_cands.append((score, b, p))
         all_cands.sort(key=lambda x: -x[0])
-        # Stratify search across 3 market tiers so $300M MVPs don't crowd out $50-140M starters & MLE fits
-        top_super = [x for x in all_cands if x[2]["val"] >= 140.0][:6]
-        seen_ids = {x[2]["id"] for x in top_super}
-        top_starter = [x for x in all_cands if 45.0 <= x[2]["val"] < 140.0 and x[2]["id"] not in seen_ids][:8]
-        seen_ids.update(x[2]["id"] for x in top_starter)
-        top_mid = [x for x in all_cands if x[2]["sal27"] <= 18.0 and x[2]["id"] not in seen_ids][:6]
-        desires[a] = top_super + top_starter + top_mid
+        desires[a] = all_cands[:50]
 
     raw_deals = []
 
     def package_deal(kind, legs, shakeup=False):
+        # Smooth minimum utility floor by deal size: $25M role-player trades naturally have smaller
+        # absolute $M utility swings than $200M superstar trades (2.0 for role deals -> 3.5 for star deals)
+        headliner_val = max(
+            (max(0.0, p["val"]) for leg in legs.values() for p in leg["in_players"]),
+            default=0.0,
+        )
+        size_frac = min(1.0, max(0.0, (headliner_val - 35.0) / 85.0))
+        min_req = (2.0 + 1.5 * size_frac) if kind == "2-team" else (3.0 + 1.5 * size_frac)
         t_scores = {}
         for t, leg in legs.items():
             legal, cba_method = check_cba_legal(profiles[t], leg["out_players"], leg["in_players"], thresholds)
@@ -1218,7 +1214,7 @@ def generate_trades(profiles, thresholds):
             # Fairness guardrail on slot-adjusted asset value
             if sc["slot_adj_net"] < -28.0 or sc["val_net"] < -35.0:
                 return None
-            if sc["utility"] < (3.5 if kind == "2-team" else 4.5):
+            if sc["utility"] < min_req:
                 return None
             t_scores[t] = sc
 
