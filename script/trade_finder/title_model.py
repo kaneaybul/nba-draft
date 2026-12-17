@@ -1,4 +1,4 @@
-"""Ten annual title shares. All salary/production inputs in reporting $M."""
+"""Five explicit seasons plus residual asset economics. All salary/production inputs in reporting $M."""
 
 from collections import defaultdict
 from functools import lru_cache
@@ -9,10 +9,10 @@ from statistics import mean, pstdev, correlation
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from asset_history.dcf_pricing import DISCOUNT_RATE, REPORTING_CAP, aging_multiplier, retention_decay
+from asset_history.dcf_pricing import DISCOUNT_RATE, REPORTING_CAP
 
 YEAR = 2027
-YEARS = range(10)
+YEARS = range(5)
 FLOOR = -1.65  # v22 replacement net
 CAP = REPORTING_CAP / 1e6
 # Production of five league-average players above replacement = one cap.
@@ -50,122 +50,109 @@ def forecast_errors(history):
     return {k: pstdev(v) for k, v in pools.items() if len(v) >= 30}
 
 
-def player_path(p, imp, det, errors):
+def retention_fit(history):
+    """Estimate December return conditional on July free agency and June role."""
+    observations = []
+    norm = lambda name: "".join(c for c in name.lower() if c.isalnum())
+    for snaps in history.values():
+        months = {s["date"][:7]: s for s in snaps}
+        for date, june in months.items():
+            year = date[:4]
+            if date[5:] != "06" or year + "-12" not in months or year + "-07" not in months:
+                continue
+            july = {
+                norm(x["description"].split(", previously")[0])
+                for x in months[year + "-07"]["moves"]
+                if "became a free agent" in x.get("description", "")
+            }
+            dec = {a["id"] for a in months[year + "-12"]["assets"] if a["kind"] == "player"}
+            for a in june["assets"]:
+                if a["kind"] == "player" and norm(a["name"]) in july:
+                    mpg = a["details"].get("healthy_forecast_conditional_MPG")
+                    if mpg not in (None, ""):
+                        observations.append((float(mpg), int(a["id"] in dec)))
+    if not observations:
+        raise ValueError("No dated free-agent observations")
+    b, c = logistic(observations)
+    return dict(n=len(observations), returned=sum(v for _, v in observations), slope=b, intercept=c)
+
+
+def player_path(p, imp, det, errors, fit):
     rows = {int(r["season"]): r for r in det.get("annual_values") or []}
     aging = {int(r["season"]): r for r in (det.get("aging_basis") or {}).get("annual", [])}
+    role = float(det.get("healthy_forecast_conditional_MPG") or p["mpg"])
+    keep = 1 / (1 + math.exp(-fit["slope"] * role - fit["intercept"]))
     path = []
-    age = int(p["age"] // 5)
-    for h in range(5):
+    # Replace only v22's explicit basketball production with its contribution
+    # to the actual rotation. Preserve salary economics and residual capital.
+    control_value = p["val"]
+    explicit = 0.0
+    pricing = det.get("dcf") or {}
+    nba_weight = pricing.get("nba_weight", 1.0)
+    end = p["control"]
+    for h in YEARS:
         row = rows.get(YEAR + h, {})
         net = aging.get(YEAR + h, {}).get("total")
-        if h == 0 or net is None:
-            net = p["net"] if not h else imp.get(f"projection_y{h+1}")
-        if net is None:
-            net = path[-1][0]
-        mpg = imp.get(f"projection_mpg_y{h+1}")
+        if not h:
+            net = p["net"]
+        elif net is None:
+            net = imp.get(f"projection_y{min(h+1,4)}")
+            if net is None:
+                net = path[-1][0]
+        # Fifth column represents a fractional endpoint. Never extrapolate
+        # its 500-minute minimum into a full-season workload.
+        col = min(h + 1, 4)
+        mpg = imp.get(f"projection_mpg_y{col}")
         mpg = p["mpg"] if mpg is None else mpg
-        games = imp.get(f"projection_games_y{min(h+1,4)}")
-        avail = min(1.0, games / 82) if games is not None else 1.0
+        games = imp.get(f"projection_games_y{col}")
+        avail = games / 82 if games is not None else 1.0
         if h == 0:
-            avail = (
-                imp.get("minutes_play_probability")
-                if imp.get("minutes_play_probability") is not None
-                else avail
-            )
+            if imp.get("minutes_play_probability") is not None:
+                avail = imp["minutes_play_probability"]
             mpg = max(mpg, p["mpg"])
-        # v22's asset minus production already includes K_PAYROLL, exactly once.
-        adjustment = (row.get("asset", 0) - row.get("production", 0)) / 1e6
-        sigma = errors.get((h, age), errors.get((h, None), 0.0))
-        path.append((net, min(48.0, mpg) * max(0.0, min(1.0, avail)), adjustment, sigma))
-    p["path"] = path
-    # Allocate only the already-discounted v22 continuation stock to years 6+.
-    # Preserve its PV, including the part falling after the ten-year cutoff.
-    dcf = det.get("dcf") or {}
-    tail = (dcf.get("tail_pv") or 0.0) / 1e6
-    last = rows.get(YEAR + 4, {}).get("production", 0.0)
-    weights, w = [], 1.0
-    for h in range(5, 19):
-        a = (dcf.get("age") or p["age"]) + h - 1
-        w *= aging_multiplier(a) * retention_decay(a, last >= 30e6) if a <= 40 else 0.0
-        weights.append(w)
-    pv = sum(x / (1 + DISCOUNT_RATE) ** (5 + i) for i, x in enumerate(weights))
-    p["tail"] = [tail * x / (pv or 1.0) for x in weights[:5]]
+        survive = 1.0 if h < end else keep
+        exposure = float(row.get("exposure", 1)) if not h else 1.0
+        discount = exposure * nba_weight / (1 + DISCOUNT_RATE) ** h / 1e6
+        control_value -= (1 - survive) * row.get("asset", 0) * discount
+        explicit += survive * row.get("production", 0) * discount
+        sigma = errors.get((h, int(p["age"] // 5)), errors.get((h, None), 0.0))
+        path.append(
+            (
+                net,
+                min(48.0, max(mpg, role) if h == 0 else mpg) * max(0.0, min(1.0, avail)) * survive,
+                sigma,
+            )
+        )
+    if end < 5:
+        control_value -= (1 - keep) * nba_weight * pricing.get("tail_pv", 0) / 1e6
+    p.update(path=path, keep=keep, controlled=control_value, residual=control_value - explicit)
 
 
 def rotation(players, h):
-    """Max-cost fractional assignment. Process highest impact first and
-    reroute previous allocations along augmenting paths without losing minutes.
-    Vacancies are filled at replacement. No skill or position bonuses."""
-    slots = [[] for _ in range(5)]
+    """Maximum production with each player's projected minutes partitioned
+    by observed position shares. Current ceilings also allow the healthy projected role."""
     room = [48.0] * 5
-    used = {}
+    used = {p["id"]: 0.0 for p in players}
+    # Share ceilings prevent a tiny position probability becoming a full role.
+    ranked = sorted(players, key=lambda x: (-x["path"][h][0], x["id"]))
+    for p in ranked:
+        _, limit, _ = p["path"][h]
+        for j, share in enumerate(p["shares"]):
+            take = min(room[j], limit * share)
+            room[j] -= take
+            used[p["id"]] += take
     production = variance = 0.0
-    for p in sorted(players, key=lambda x: (-x["path"][h][0], x["id"])):
-        net, limit, _, sigma = p["path"][h]
-        if net <= FLOOR:
-            break
-        left = limit
-        while left > 1e-8:
-            link = {j: None for j in p["eligible"]}
-            queue = list(link)
-            for j in queue:
-                if room[j] > 1e-8:
-                    break
-                for entry in slots[j]:
-                    if entry[1] > 1e-8:
-                        for k in entry[0]["eligible"]:
-                            if k not in link:
-                                link[k] = (j, entry)
-                                queue.append(k)
-            else:
-                break
-            step = min(left, room[j])
-            end = j
-            while link[j]:
-                j, entry = link[j]
-                step = min(step, entry[1])
-            room[end] -= step
-            j = end
-            while link[j]:
-                prev, entry = link[j]
-                entry[1] -= step
-                slots[j].append([entry[0], step])
-                j = prev
-            slots[j].append([p, step])
-            left -= step
-        used[p["id"]] = limit - left
-        production += (limit - left) * (net - FLOOR) / 48
-        variance += ((limit - left) * sigma / 48) ** 2
+    for p in players:
+        net, _, sigma = p["path"][h]
+        minutes = used[p["id"]]
+        production += minutes * (net - FLOOR) / 48
+        variance += (minutes * sigma / 48) ** 2
     return production, variance, used, room
 
 
 def roster(players):
-    means, variances = [], []
-    for h in range(5):
-        prod, var, minutes, _ = rotation(players, h)
-        if not h:
-            now = minutes
-        # Current payroll is already committed. Future redeployment represented
-        # only by the surplus/liability flow, never the full asset PV.
-        adj = sum(p["path"][h][2] for p in players) if h else 0.0
-        means.append(prod + adj / PER_NET)
-        variances.append(var)
-    for h in range(5):
-        means.append(sum(p["tail"][h] for p in players) / PER_NET)
-        variances.append(variances[4])
-    return means, variances, now
-
-
-@lru_cache(None)
-def pick_path(year):
-    # Hold path: an equivalent annual flow over four rookie seasons plus
-    # declining years of control. Discount only to recover the original PV.
-    start = year - YEAR + 1
-    weights = [0.0] * start + [1.0] * 4
-    for age in range(23, 41):
-        weights.append(weights[-1] * aging_multiplier(age) * retention_decay(age, False))
-    pv = sum(w / (1 + DISCOUNT_RATE) ** i for i, w in enumerate(weights))
-    return [weights[i] / pv / PER_NET for i in YEARS]
+    rows = [rotation(players, h) for h in YEARS]
+    return [r[0] for r in rows], [r[1] for r in rows], rows[0][2]
 
 
 def series_prob(gap, slope, home):
@@ -202,8 +189,6 @@ def persistence(history, ratings):
                             / 1e6
                             / PER_NET
                         )
-                    elif a["kind"] == "pick" and 0 <= a["draft_year"] - season <= 6:
-                        value += a["value"] / 1e6 * pick_path(YEAR + a["draft_year"] - season)[h]
                 samples[season, h].append((value, actual))
     result = []
     # Pool the last two horizons. No five-year realized v22 cohort exists yet.
@@ -247,6 +232,11 @@ def calibrate(data):
                 )
     if not samples:
         raise ValueError("Historical playoff schedules missing")
+    b, c = logistic(samples)
+    return b, c, mean(spread), len(samples), ratings
+
+
+def logistic(samples):
     b = c = 0.0
     for _ in range(8):
         xx = xy = yy = dx = dy = 0.0
@@ -261,7 +251,7 @@ def calibrate(data):
         det = xx * yy - xy * xy
         b += (dx * yy - dy * xy) / det
         c += (dy * xx - dx * xy) / det
-    return b, c, mean(spread), len(samples), ratings
+    return b, c
 
 
 def bracket(field, series):
@@ -287,24 +277,19 @@ class League:
     Normalize the changed team's integrated weights jointly with its rivals."""
 
     def __init__(self, profiles, data, history):
-        from statistics import NormalDist
 
         self.teams = profiles
         b, c, spread, n, ratings = calibrate(data)
         corr = persistence(history, ratings)
         self.scale = []
         self.calibration = dict(playoff_games=n, slope=b, home=c, spread=spread, persistence=corr)
-        self.nodes = [NormalDist().inv_cdf((i + 0.5) / 15) for i in range(15)]
+
         self.base = {}
-        self.pick_holders = defaultdict(list)
+        self.baseline_minutes = {}
         for t, p in profiles.items():
-            m, v, _ = roster(p["players"])
+            m, v, self.baseline_minutes[t] = roster(p["players"])
             p["offset"] = p["net_rating"] - m[0]
             m[0] = p["net_rating"]
-            for k in p["inventory"]:
-                self.pick_holders[k["origin"]].append((t, k))
-                for h, x in enumerate(pick_path(k["year"])):
-                    m[h] += k["val"] * x
             self.base[t] = m, v
         self.curves, self.center, self.noise = [], [], []
 
@@ -348,22 +333,30 @@ class League:
         self.sums = [sum(col) for col in zip(*self.weights.values())]
         self.before = self.odds({})
 
+        # Reprice a standardized +1 net-rating change at the same league
+        # conversion rate in each season. No discretionary multiplier.
+        slopes = []
+        for t, (m, v) in self.base.items():
+            hi = self.odds({t: self.weight([x + 0.5 for x in m], v)}, [t])[t]
+            lo = self.odds({t: self.weight([x - 0.5 for x in m], v)}, [t])[t]
+            slopes.append([x - y for x, y in zip(hi, lo)])
+        self.marginal = [mean(col) for col in zip(*slopes)]
+        self.calibration["title_gain_per_net"] = self.marginal
+        # A contender could spend the same capital adding production elsewhere.
+        # Price at its local marginal return whenever it exceeds the league rate.
+        self.rate = {
+            t: [max(a, b) for a, b in zip(row, self.marginal)] for t, row in zip(self.teams, slopes)
+        }
+
     def weight(self, m, v):
-        out = []
-        for h, curve in enumerate(self.curves):
-            x = 24 + (m[h] - self.center[h]) * self.scale[h]
-            sd = math.sqrt(max(0.0, self.noise[h] + v[h]))
-            total = 0.0
-            for z in self.nodes:
-                y = x + z * sd
-                if y < 0:
-                    y = 0.0
-                elif y >= 48:
-                    y = 47.999999
-                i = int(y)
-                total += curve[i] + (curve[i + 1] - curve[i]) * (y - i)
-            out.append(total / len(self.nodes))
-        return out
+        return [
+            gaussian_curve(
+                self.curves[h],
+                24 + (m[h] - self.center[h]) * self.scale[h],
+                math.sqrt(self.noise[h] + v[h]),
+            )
+            for h in YEARS
+        ]
 
     def odds(self, changed, only=None):
         sums = self.sums.copy()
@@ -378,3 +371,27 @@ class League:
     def favorite(self, t, changed, h):
         order = [(changed.get(u, self.weights[u])[h], u) for u in self.teams]
         return t in [u for _, u in sorted(order, reverse=True)[:3]]
+
+
+def gaussian_curve(curve, mu, sd):
+    # A piecewise-linear curve is a sum of weighted unit ramps.
+    # E[(X-k)+] = (mu-k) Phi(z) + sd phi(z). Constant outside the grid.
+    if sd <= 1e-9:
+        x = min(len(curve) - 1, max(0.0, mu))
+        i = min(len(curve) - 2, int(x))
+        return curve[i] + (x - i) * (curve[i + 1] - curve[i])
+
+    def positive(k):
+        d = mu - k
+        z = d / sd
+        return d * 0.5 * math.erfc(-z / math.sqrt(2)) + sd * math.exp(-0.5 * z * z) / math.sqrt(
+            2 * math.pi
+        )
+
+    last = positive(0)
+    result = curve[0]
+    for k in range(1, len(curve)):
+        value = positive(k)
+        result += (curve[k] - curve[k - 1]) * (last - value)
+        last = value
+    return max(0.0, min(1.0, result))

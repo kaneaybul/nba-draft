@@ -6,7 +6,7 @@ from __future__ import annotations
 import gzip
 import subprocess
 import hashlib
-from itertools import combinations
+from itertools import combinations, permutations
 import json
 import math
 import time
@@ -34,9 +34,27 @@ POSITIONS = ["PG", "SG", "SF", "PF", "C"]
 POS_KEYS = {"PG": "pg_share", "SG": "sg_share", "SF": "sf_share", "PF": "pf_share", "C": "c_share"}
 
 if __package__:
-    from .title_model import League, YEARS, forecast_errors, pick_path, player_path, roster
+    from .title_model import (
+        League,
+        YEARS,
+        forecast_errors,
+        retention_fit,
+        player_path,
+        roster,
+        PER_NET,
+        DISCOUNT_RATE,
+    )
 else:
-    from title_model import League, YEARS, forecast_errors, pick_path, player_path, roster
+    from title_model import (
+        League,
+        YEARS,
+        forecast_errors,
+        retention_fit,
+        player_path,
+        roster,
+        PER_NET,
+        DISCOUNT_RATE,
+    )
 
 
 def norm_name(s: str) -> str:
@@ -107,6 +125,15 @@ def load_inputs():
         k29 = c29.get("kind") or ("free_agent" if s29 == 0 else "guaranteed")
         info = {
             "sal27": s27,
+            "control": next(
+                (
+                    h
+                    for h in range(1, 5)
+                    if (cells.get(2027 + h) or {}).get("kind")
+                    not in ("guaranteed", "player_option", "team_option", "non_guaranteed")
+                ),
+                5,
+            ),
             "sal28": s28,
             "sal29": s29,
             "kind28": k28,
@@ -161,7 +188,7 @@ def load_inputs():
             key2 = (row.get("team"), row.get("draft_year"), row.get("round"))
             pick_meta.setdefault(key2, row)
 
-    v21_teams = {}
+    asset_snapshots = {}
     release_path = DATA_DIR / "asset_history_release.json"
     ah_ver = (
         json.loads(release_path.read_text()).get("asset_history_version", "v22")
@@ -175,7 +202,7 @@ def load_inputs():
             d = json.load(f)
         raw_snaps_by_team[d["team"]] = d["snapshots"]
         snap = d["snapshots"][-1]
-        v21_teams[d["team"]] = snap
+        asset_snapshots[d["team"]] = snap
         as_of_date = max(as_of_date, snap.get("date", ""))
 
     # Real NBA CBA 1-year re-acquisition restriction: track teams each player was on within 12 months
@@ -195,6 +222,7 @@ def load_inputs():
         "frozen": frozen,
         "history": raw_snaps_by_team,
         "errors": forecast_errors(raw_snaps_by_team),
+        "retention": retention_fit(raw_snaps_by_team),
         "as_of": as_of_date,
         "thresholds": thresholds,
         "team_cap": team_cap,
@@ -204,7 +232,7 @@ def load_inputs():
         "impact_by_name": impact_by_name,
         "team_proj": team_proj,
         "pick_meta": pick_meta,
-        "v21_teams": v21_teams,
+        "asset_snapshots": asset_snapshots,
         "seen_teams_12m": dict(seen_teams_12m),
     }
 
@@ -212,7 +240,7 @@ def load_inputs():
 def build_team_profiles(inp):
     thresholds = inp["thresholds"]
     team_proj = inp["team_proj"]
-    teams = sorted(inp["v21_teams"].keys())
+    teams = sorted(inp["asset_snapshots"].keys())
 
     skill_means = {}
     skill_stds = {}
@@ -225,7 +253,7 @@ def build_team_profiles(inp):
 
     profiles = {}
     for t in teams:
-        snap = inp["v21_teams"][t]
+        snap = inp["asset_snapshots"][t]
         tp = team_proj[t]
         tc = inp["team_cap"][t]
 
@@ -261,14 +289,8 @@ def build_team_profiles(inp):
             if sum(raw_pos.values()) <= 0.01:
                 raw_pos["SF"] = 1.0
             primary_pos = max(POSITIONS, key=lambda p: raw_pos[p])
-            # Adjacent-position flex bleed (guards/wings slide 1 spot; pure C bleeds only 12% to PF; PG never bleeds to C)
-            bleed_pairs = (("PG", "SG", 0.22), ("SG", "SF", 0.25), ("SF", "PF", 0.25), ("PF", "C", 0.12))
-            flex = dict(raw_pos)
-            for p1, p2, w in bleed_pairs:
-                flex[p1] += raw_pos[p2] * w
-                flex[p2] += raw_pos[p1] * w
-            f_tot = sum(flex.values()) or 1.0
-            pos_shares = {p: flex[p] / f_tot for p in POSITIONS}
+            total = sum(raw_pos.values())
+            pos_shares = {k: v / total for k, v in raw_pos.items()}
 
             p_obj = {
                 "id": aid,
@@ -289,19 +311,15 @@ def build_team_profiles(inp):
                 "mpg": round(mpg, 1),
                 "off": round(off, 2),
                 "def": round(defn, 2),
-                "net": round(net, 2),
+                "net": net,
                 "pos": primary_pos,
-                "pos_shares": pos_shares,
                 "obligations": con.get("obligations", [0.0] * 5),
-                "eligible": tuple(
-                    POSITIONS.index(pos)
-                    for pos in sorted(POSITIONS, key=lambda k: -pos_shares[k])
-                    if pos_shares[pos] > 0.03
-                ),
+                "shares": tuple(pos_shares.values()),
+                "control": con.get("control", 1),
                 "prior_teams_12m": inp.get("seen_teams_12m", {}).get(aid, set()) - {t},
             }
 
-            player_path(p_obj, imp, det, inp["errors"])
+            player_path(p_obj, imp, det, inp["errors"], inp["retention"])
             players.append(p_obj)
 
         players.sort(key=lambda x: -x["val"])
@@ -358,19 +376,10 @@ def build_team_profiles(inp):
         top5 = sorted(players, key=lambda x: max(x["val"], x["prod"]), reverse=True)[:5]
         core_weights = [max(10.0, p["val"]) + 0.35 * max(0.0, p["prod"]) for p in top5]
         core_age = sum(p["age"] * w for p, w in zip(top5, core_weights)) / max(1.0, sum(core_weights))
-        win_now = round(1.0 / (1.0 + math.exp(-(proj_wins - 41.0) / 7.5)), 3)
-
         deficits = {
             sk: round(-(float(tp.get(sk) or 0.0) - skill_means[sk]) / skill_stds[sk], 2) for sk in SKILLS
         }
         top_needs = [sk for sk, d in sorted(deficits.items(), key=lambda x: -x[1]) if d > 0.25][:3]
-
-        pos_mins = {pos: 0.0 for pos in POSITIONS}
-        for p in players:
-            for pos in POSITIONS:
-                pos_mins[pos] += p["mpg"] * p["pos_shares"][pos]
-        avg_pos = sum(pos_mins.values()) / 5.0 if sum(pos_mins.values()) > 0 else 48.0
-        pos_need = {pos: round((avg_pos - pos_mins[pos]) / 18.0, 2) for pos in POSITIONS}
 
         active_sal = tc["active_salary"] / 1e6
         tax_line = thresholds["tax"] / 1e6
@@ -380,31 +389,14 @@ def build_team_profiles(inp):
         apron1_room = round(apron1_line - active_sal, 2)
         hard_cap_m = round(tc["hard_cap"] / 1e6, 2) if tc["hard_cap"] else None
         team_net_rating = float(tp.get("total") or 0.0)
-        for p in players:
-            if p["val"] >= 70.0 or (p["prod"] >= 80.0 and p["net"] >= 1.2):
-                p["role"] = "core"
-            elif p["val"] >= 20.0 or p["mpg"] >= 19.0:
-                p["role"] = "tradable"
-            elif p["sal27"] <= 3.6:
-                p["role"] = "min_filler"
-            else:
-                p["role"] = "filler"
-
-            age_mismatch = (1.0 - win_now) * max(0.0, p["age"] - core_age - 2.0)
-            p["surplus"] = (
-                (pos_need[p["pos"]] < -0.35)
-                or (age_mismatch >= 2.0 and p["sal27"] >= 15.0)
-                or (tax_over > 5.0 and p["sal27"] >= 20.0)
-            )
-
         profiles[t] = {
             "team": t,
             "team_name": tp.get("team_name", t),
             "projected_wins": round(proj_wins, 1),
-            "win_now": win_now,
             "core_age": round(core_age, 1),
             "record": f"{act_wins}-{act_losses}",
             "net_rating": team_net_rating,
+            "remaining": max(0.0, 1 - (act_wins + act_losses) / 82),
             "active_salary": round(active_sal, 2),
             "tax_over": tax_over,
             "apron1_room": apron1_room,
@@ -419,7 +411,6 @@ def build_team_profiles(inp):
             "deficits": deficits,
             "top_needs": top_needs,
             "top_need_labels": [SKILL_LABELS[s] for s in top_needs],
-            "pos_need": pos_need,
             "players": players,
             "picks": sorted(picks, key=lambda x: -x["val"]),
         }
@@ -517,22 +508,14 @@ def pick_menu(p):
     first = [k for k in p["picks"] if k["round"] == 1]
     second = [k for k in p["picks"] if k["round"] == 2]
     packages = [[]] + [[k] for k in second]
+    packages.extend([a, b] for a, b in combinations(second, 2))
     for size in range(1, min(6, len(first)) + 1):
         for ks in combinations(first, size):
             if pick_legal(p, list(ks), []):
                 packages.append(list(ks))
+                if size == 1:
+                    packages.extend([ks[0], k] for k in second)
     return sorted([(sum(k["val"] for k in ks), ks) for ks in packages], key=lambda x: x[0])
-
-
-def nearest(p, value):
-    from bisect import bisect_left
-
-    idx = bisect_left(p["prices"], value)
-    return min(p["menu"][max(0, idx - 1) : idx + 1], key=lambda item: abs(item[0] - value))[1]
-
-
-def select_picks_to_balance(sender_prof, receiver_prof, target_val, max_picks=6):
-    return nearest(sender_prof, target_val)
 
 
 def apron_ok(books, limits, favorite):
@@ -556,160 +539,99 @@ def ids(xs):
     return tuple(sorted(x["id"] for x in xs))
 
 
-def score(league, legs, thresholds, cache):
-    changes, salaries, post, methods = {}, {}, {}, {}
-    outgoing = [x for t, l in legs.items() for x in l["out_players"] + l["out_picks"]]
-    if len(set(ids(outgoing))) != len(outgoing):
-        return
-    if any(x["team"] != t for t, l in legs.items() for x in l["out_players"] + l["out_picks"]):
-        return
-    if ids(outgoing) != ids([x for l in legs.values() for x in l["in_players"] + l["in_picks"]]):
-        return
+def player_terms(league, legs, thresholds, cache):
+    """Compute the basketball effect once. Cash-equivalent pick rights
+    transfer residual value and never enter the rotation a second time."""
+    legs = dict(sorted(legs.items()))
+    changed, books, result = {}, {}, {}
     for t, l in legs.items():
         p = league.teams[t]
         op, ip = l["out_players"], l["in_players"]
-        if not (l["in_players"] or l["in_picks"]) or not (l["out_players"] or l["out_picks"]):
-            # Do not silently assume cash or draft rights as consideration.
-            return
-        if not pick_legal(p, l["out_picks"], l["in_picks"]):
-            return
         if not 14 <= p["count"] - len(op) + len(ip) <= 15:
             return
-        legal, methods[t] = check_cba_legal(p, op, ip, thresholds)
+        legal, method = check_cba_legal(p, op, ip, thresholds)
         if not legal:
             return
+        result[t] = dict(cba_method=method)
     for t, l in legs.items():
         p = league.teams[t]
         op, ip = l["out_players"], l["in_players"]
         key = t, ids(op), ids(ip)
         if key not in cache:
-            roster_after = [x for x in p["players"] if x["id"] not in key[1]] + ip
-            m, v, minutes = roster(roster_after)
+            team = [q for q in p["players"] if q["id"] not in key[1]] + ip
+            m, _, minutes = roster(team)
             m[0] += p["offset"]
-            for k in p["inventory"]:
-                for h, x in enumerate(pick_path(k["year"])):
-                    m[h] += k["val"] * x
+            # Use the same uncertainty for both sides of the comparison.
+            # A change in projection error alone must not create value.
+            weight = league.weight(m, league.base[t][1])
+            pay = p["books"].copy()
             delta = sum(x["sal27"] for x in ip) - sum(x["sal27"] for x in op)
-            books = p["books"].copy()
-            books[0] += delta
+            pay[0] += delta
             for h in range(1, 5):
-                books[h] += sum(x["obligations"][h] for x in ip) - sum(x["obligations"][h] for x in op)
-            cache[key] = (m, v, minutes, delta, books)
-        m, v, minutes, delta, books = cache[key]
-        post[t] = (m.copy(), v, minutes)
-        salaries[t] = delta, books
-    # Reprice existing whole picks for the change in their originating team's
-    # expected finish. Hold unrelated conditional chains at published values.
-    transfers = {k["id"]: t for t, l in legs.items() for k in l["in_picks"]}
-    for t, l in legs.items():
-        for k in l["out_picks"]:
-            for h, x in enumerate(pick_path(k["year"])):
-                post[t][0][h] -= k["val"] * x
-                post[transfers[k["id"]]][0][h] += k["val"] * x
-    for origin in legs:
-        for holder, k in league.pick_holders[origin]:
-            if not k["clear"]:
-                continue
-            h = k["year"] - 2027
-            delta = post[origin][0][h] - league.base[origin][0][h]
-            if not delta:
-                continue
-            target = transfers.get(k["id"], holder)
-            slots = league.slots[k["round"]]
-            old = min(30, max(1, round(k["slot"]) - (k["round"] - 1) * 30))
-            new = max(1.0, min(30.0, old + delta * league.scale[h] * league.rank_slope))
-            lo = int(new)
-            factor = (slots[lo] + (new - lo) * (slots[min(30, lo + 1)] - slots[lo])) / slots[old]
-            if target not in post:
-                m, v = league.base[target]
-                post[target] = m.copy(), v, {}
-            for year, x in enumerate(pick_path(k["year"])):
-                post[target][0][year] += k["val"] * (factor - 1) * x
-    for t, (m, v, _) in post.items():
-        changes[t] = league.weight(m, v)
-    for t, (_, books) in salaries.items():
-        if not apron_ok(books, league.teams[t]["limits"], lambda h: league.favorite(t, changes, h)):
-            return
-    after = league.odds(changes, legs)
-    return {
-        t: dict(
-            gain=sum(after[t]) - sum(league.before[t]),
-            after=after[t],
-            in_role_mpg=post[t][2],
-            cba_method=methods[t],
-            sal_delta=salaries[t][0],
-            new_salary=league.teams[t]["active_salary"] + salaries[t][0],
-            ducks_tax=league.teams[t]["tax_over"] > 0 >= league.teams[t]["tax_over"] + salaries[t][0],
-            val_net=amount(l["in_players"] + l["in_picks"]) - amount(l["out_players"] + l["out_picks"]),
+                pay[h] += sum(x["obligations"][h] for x in ip) - sum(x["obligations"][h] for x in op)
+            cache[key] = weight, pay, {x["id"]: minutes[x["id"]] for x in ip}, delta
+        changed[t], books[t], mins, delta = cache[key]
+        result[t].update(
+            in_role_mpg=mins,
+            sal_delta=delta,
+            new_salary=p["active_salary"] + delta,
+            ducks_tax=p["tax_over"] > 0 >= p["tax_over"] + delta,
         )
-        for t, l in legs.items()
-    }
+    after = league.odds(changed, legs)
+    for t, l in legs.items():
+        if not apron_ok(books[t], league.teams[t]["limits"], lambda h: league.favorite(t, changed, h)):
+            return
+
+        def flow(k):
+            return sum(x[k] for x in l["in_players"]) - sum(x[k] for x in l["out_players"])
+
+        court = sum(
+            (after[t][h] - league.before[t][h])
+            / league.rate[t][h]
+            * PER_NET
+            * (league.teams[t]["remaining"] if h == 0 else 1)
+            / (1 + DISCOUNT_RATE) ** h
+            for h in YEARS
+        )
+        result[t].update(
+            after=after[t],
+            title_delta=sum(after[t]) - sum(league.before[t]),
+            court=court,
+            residual=flow("residual"),
+            controlled=flow("controlled"),
+            val_net=flow("val"),
+            gain=court + flow("residual"),
+        )
+    return result
 
 
-def find_salary_matchers(
-    prof, target_sal, exclude_ids=(), max_players=2, allow_core=False, prefer_expiring=False
-):
-    allowed_roles = {"tradable", "filler", "min_filler"} | ({"core"} if allow_core else set())
-    pool = [p for p in prof["players"] if p["id"] not in exclude_ids and p["role"] in allowed_roles]
-    must_match_100 = prof["apron1_room"] < -0.05
-    is_apron2 = prof["apron2_room"] < -0.05
-    if is_apron2:
-        max_players = 1  # 2nd apron teams cannot aggregate outgoing salaries
-    candidates = []
+def supports_price(sc, change):
+    # A seller giving up title odds needs a better asset position even
+    # if our estimates of post-contract control prove too conservative.
+    return sc["title_delta"] > 0 or min(sc["controlled"], sc["val_net"]) + change > 0
 
-    def sal_ok(s: float, tol: float) -> bool:
-        if must_match_100:
-            return (target_sal - 0.05) <= s <= target_sal + max(10.0, tol)
-        return abs(s - target_sal) <= tol
 
-    for p in pool:
-        if sal_ok(p["sal27"], max(7.5, target_sal * 0.45)):
-            pen = (12.0 if p["role"] == "core" else 0.0) + (
-                -4.0 if prefer_expiring and p["expiring"] else 0.0
-            )
-            candidates.append(([p], abs(p["sal27"] - target_sal) + pen))
-
-    if max_players >= 2:
-        small_pool = sorted(
-            pool,
-            key=lambda p: (
-                p["role"] == "core",
-                not (prefer_expiring and p["expiring"]),
-                abs(p["sal27"] - target_sal * 0.5),
-            ),
-        )[:12]
-        for i in range(len(small_pool)):
-            for j in range(i + 1, len(small_pool)):
-                a, b = small_pool[i], small_pool[j]
-                s = a["sal27"] + b["sal27"]
-                if sal_ok(s, max(7.0, target_sal * 0.35)):
-                    pen = 3.0 + (12.0 if a["role"] == "core" or b["role"] == "core" else 0.0)
-                    if prefer_expiring and a["expiring"] and b["expiring"]:
-                        pen -= 4.0
-                    candidates.append(([a, b], abs(s - target_sal) + pen))
-
-    if (max_players >= 3 or target_sal >= 32.0) and not is_apron2:
-        tri_pool = sorted(
-            pool,
-            key=lambda p: (
-                p["role"] == "core",
-                not (prefer_expiring and p["expiring"]),
-                abs(p["sal27"] - target_sal / 3.0),
-            ),
-        )[:9]
-        for i in range(len(tri_pool)):
-            for j in range(i + 1, len(tri_pool)):
-                for k in range(j + 1, len(tri_pool)):
-                    a, b, c = tri_pool[i], tri_pool[j], tri_pool[k]
-                    s = a["sal27"] + b["sal27"] + c["sal27"]
-                    if sal_ok(s, max(7.0, target_sal * 0.25)):
-                        pen = 6.0 + (12.0 if "core" in (a["role"], b["role"], c["role"]) else 0.0)
-                        if prefer_expiring and sum(1 for x in (a, b, c) if x["expiring"]) >= 2:
-                            pen -= 4.0
-                        candidates.append(([a, b, c], abs(s - target_sal) + pen))
-
-    candidates.sort(key=lambda x: x[1])
-    return [c[0] for c in candidates[:6]]
+def apply_rights(legs, terms):
+    outgoing = [x for l in legs.values() for x in l["out_players"] + l["out_picks"]]
+    if len(outgoing) != len(set(ids(outgoing))) or ids(outgoing) != ids(
+        [x for l in legs.values() for x in l["in_players"] + l["in_picks"]]
+    ):
+        return
+    scores = {}
+    for t, l in legs.items():
+        if not (l["out_players"] or l["out_picks"]) or not (l["in_players"] or l["in_picks"]):
+            return
+        if any(x["team"] != t for x in l["out_players"] + l["out_picks"]):
+            return
+        change = amount(l["in_picks"]) - amount(l["out_picks"])
+        sc = terms[t].copy()
+        for k in ("gain", "residual", "controlled", "val_net"):
+            sc[k] += change
+        # A team sacrificing economic capital needs a positive title case.
+        if not supports_price(sc, 0):
+            return
+        scores[t] = sc
+    return scores
 
 
 def classify_archetype(kind, legs, t_scores):
@@ -717,14 +639,14 @@ def classify_archetype(kind, legs, t_scores):
         return "3-Team"
     teams = list(legs.keys())
     if any(
-        t_scores[t]["ducks_tax"] or (t_scores[t]["sal_delta"] <= -4.5 and not legs[t]["in_players"])
+        t_scores[t]["ducks_tax"] or (t_scores[t]["sal_delta"] < 0 and not legs[t]["in_players"])
         for t in teams
     ):
         return "Cap / Tax Relief"
     for t in teams:
         out_p_val = sum(max(0.0, p["val"]) for p in legs[t]["out_players"])
         out_k_val = sum(k["val"] for k in legs[t]["out_picks"])
-        if out_k_val >= 18.0 and (out_k_val >= out_p_val * 0.80 or not legs[t]["out_players"]):
+        if out_k_val > out_p_val:
             return "Buyer / Seller"
     return "Challenge Swap"
 
@@ -744,9 +666,21 @@ def package(kind, legs, scores, profiles):
             headline.append(f"{incoming[0]['name']} → {t}")
         elif l["in_picks"]:
             headline.append(f"{l['in_picks'][0]['name']} → {t}")
-        shakeup |= any(x["role"] == "core" for x in incoming)
+        shakeup |= any(x in profiles[x["team"]]["players"][:5] for x in incoming)
         side = {
-            k: sc[k] for k in ("gain", "val_net", "ducks_tax", "cba_method", "new_salary", "sal_delta")
+            k: sc[k]
+            for k in (
+                "gain",
+                "court",
+                "residual",
+                "controlled",
+                "title_delta",
+                "val_net",
+                "ducks_tax",
+                "cba_method",
+                "new_salary",
+                "sal_delta",
+            )
         }
         side.update(
             team=t,
@@ -757,7 +691,7 @@ def package(kind, legs, scores, profiles):
         )
         for key, items in l.items():
             fields = (
-                ("id", "name", "nba_id", "val", "sal27", "mpg", "net", "age")
+                ("id", "name", "nba_id", "val", "sal27", "mpg", "net", "age", "control", "keep")
                 if "players" in key
                 else ("id", "name", "origin", "year", "round", "val", "asset_id")
             )
@@ -787,71 +721,105 @@ def generate_trades(profiles, thresholds, league, as_of):
 
     for t, p in profiles.items():
         p["menu"] = pick_menu(p)
-        p["prices"] = [x[0] for x in p["menu"]]
         p["market"] = {
             x["id"]: dict(name=x["name"], dcf=x["val"], bids={}, ask=None) for x in p["players"]
         }
 
-    def package_deal(kind, legs):
+    def package_deal(kind, legs, terms=None):
         sig = tuple((t, ids(l["in_players"] + l["in_picks"])) for t, l in sorted(legs.items()))
         if sig in seen:
             return
         seen.add(sig)
-        scores = score(league, legs, thresholds, cache)
-        if not scores:
+        if any(not pick_legal(profiles[t], l["out_picks"], l["in_picks"]) for t, l in legs.items()):
             return
-        if all(x["gain"] > 0 for x in scores.values()) or (
-            kind == "2-team" and any(x["gain"] > 0 for x in scores.values())
-        ):
+        terms = terms or player_terms(league, legs, thresholds, cache)
+        if not terms:
+            return
+        scores = apply_rights(legs, terms)
+        if scores and all(sc["gain"] > 0 for sc in scores.values()):
             return package(kind, legs, scores, profiles)
 
-    desires = defaultdict(list)
+    def negotiate(a, b, out, incoming):
+        legs = {a: leg(out, incoming, [], []), b: leg(incoming, out, [], [])}
+        terms = player_terms(league, legs, thresholds, cache)
+        if not terms or terms[a]["gain"] + terms[b]["gain"] <= 0:
+            return
+        # For a fixed player route, picks shift the gains dollar for dollar.
+        # The Nash product is maximal at the feasible price nearest equal gains.
+        ideal = (terms[a]["gain"] - terms[b]["gain"]) / 2
+        best = None
+        for sender, receiver, sign in ((a, b, 1), (b, a, -1)):
+            p = profiles[sender]
+            for price, ks in p["menu"]:
+                if price >= terms[sender]["gain"]:
+                    break
+                if terms[receiver]["gain"] + price <= 0:
+                    continue
+                gap = abs(ideal - sign * price)
+                if best is not None and gap >= best[0]:
+                    continue
+                if not ks and (not out or not incoming):
+                    continue
+                if not supports_price(terms[sender], -price):
+                    continue
+                if not supports_price(terms[receiver], price):
+                    continue
+                best = gap, sender, receiver, ks
+        if best:
+            _, sender, receiver, ks = best
+            legs[sender]["out_picks"] = legs[receiver]["in_picks"] = ks
+            d = package_deal("2-team", legs, terms)
+            if d:
+                raw_deals.append(d)
+
+    # A bounded 2-for-2 pass includes salary ballast on full rosters.
+    # For each pair find the nearest controlled value on the other roster
+    # among packages passing the inexpensive salary checks in both directions.
+    pairs_by_team = {
+        t: sorted(combinations(p["players"], 2), key=lambda pair: sum(q["controlled"] for q in pair))
+        for t, p in profiles.items()
+    }
+    for a, b in permutations(teams, 2):
+        if profiles[a]["count"] > 15 or profiles[b]["count"] > 15:
+            continue
+        for pair in pairs_by_team[a]:
+            value = sum(q["controlled"] for q in pair)
+            candidates = sorted(
+                pairs_by_team[b],
+                key=lambda other: abs(other[0]["controlled"] + other[1]["controlled"] - value),
+            )
+            for other in candidates:
+                if (
+                    check_cba_legal(profiles[a], pair, other, thresholds)[0]
+                    and check_cba_legal(profiles[b], other, pair, thresholds)[0]
+                ):
+                    negotiate(a, b, list(pair), list(other))
+                    break
+
     for a, pa in profiles.items():
         for b, pb in profiles.items():
             if a == b:
                 continue
             for x in pb["players"]:
                 sal = x["sal27"]
-                desires[a].append((x["net"] * x["mpg"] if pa["pos_need"][x["pos"]] > 0 else 0.0, b, x))
-                # Include no outgoing salary, nearest salary and nearest economic
-                # value. Larger constructions use the existing matching search.
-                options = (
-                    [[]]
-                    if sal
-                    <= max(
-                        [thresholds["cap"] / 1e6 - pa["active_salary"]]
-                        + [v for _, v in pa["exceptions"]]
-                    )
-                    else []
-                )
-                pool = sorted(pa["players"], key=lambda p: abs(sal - p["sal27"]))
-                if pool:
-                    options.extend([[pool[0]], [min(pool, key=lambda p: abs(x["val"] - p["val"]))]])
+                if pa["count"] == 14 and pb["count"] >= 15:
+                    negotiate(a, b, [], [x])
+                if a < b:
+                    for y in pa["players"]:
+                        negotiate(a, b, [y], [x])
                 if pa["count"] > 14 and pb["count"] < 15:
-                    options.extend(
-                        y for y in find_salary_matchers(pa, sal, allow_core=True) if len(y) == 2
+                    # Search salary and DCF neighbors independently.
+                    pairs = sorted(
+                        combinations(pa["players"], 2),
+                        key=lambda pair: abs(sum(y["sal27"] for y in pair) - sal),
                     )
-                for out in options:
-                    legal, _ = check_cba_legal(pa, out, [x], thresholds)
-                    if not legal or not check_cba_legal(pb, [x], out, thresholds)[0]:
-                        continue
-                    gap = x["val"] - amount(out)
-                    # Sample both sides of DCF parity. Include the smallest
-                    # transferable right and the hold/no-pick offer.
-                    prices = {0.0, gap, 2 * gap}
-                    for sign, p in ((1, pa), (-1, pb)):
-                        if len(p["menu"]) > 1:
-                            prices.add(sign * p["prices"][1])
-                    if out and abs(gap) > 0:
-                        prices.add(gap / 2)
-                    for price in sorted(prices):
-                        ka = nearest(pa, price) if price > 0 else []
-                        kb = nearest(pb, -price) if price < 0 else []
-                        legs = {a: leg(out, [x], ka, kb), b: leg([x], out, kb, ka)}
-                        deal = package_deal("2-team", legs)
-                        if deal:
-                            raw_deals.append(deal)
-        desires[a].sort(key=lambda item: -item[0])
+                    close = (
+                        pairs
+                        if pa["count"] > 15
+                        else pairs[:6] + sorted(pairs, key=lambda pair: abs(amount(pair) - x["val"]))[:6]
+                    )
+                    for pair in dict.fromkeys(ids(row) for row in close):
+                        negotiate(a, b, [y for y in pa["players"] if y["id"] in pair], [x])
     # Search circular swaps where the seller prefers a third roster.
     # Same-sized swaps also work when every roster is full.
     for a, pa in profiles.items():
@@ -874,120 +842,6 @@ def generate_trades(profiles, thresholds, league, as_of):
                         deal = package_deal("3-team", legs)
                         if deal:
                             raw_deals.append(deal)
-    top_edges = {t: desires[t][:6] for t in teams}
-    seen_3 = set()
-    for a in teams:
-        for _, b, p_b in top_edges[a]:
-            if b == a:
-                continue
-            for _, c, p_c in top_edges[b]:
-                if c in (a, b):
-                    continue
-                sig3 = (a, b, c, p_b["id"], p_c["id"])
-                if sig3 in seen_3:
-                    continue
-                seen_3.add(sig3)
-
-                b_sal_gap = p_c["sal27"] - p_b["sal27"]
-                b_to_c_opts = [[]]
-                if b_sal_gap > 5.0:
-                    b_to_c_opts = find_salary_matchers(
-                        profiles[b],
-                        max(4.0, b_sal_gap - 5.0),
-                        exclude_ids={p_b["id"]},
-                        max_players=1,
-                        allow_core=False,
-                    )[:2] or [[]]
-
-                for b_extra in b_to_c_opts:
-                    b_out_sal = p_b["sal27"] + sum(x["sal27"] for x in b_extra)
-                    b_to_a_extra = []
-                    if (
-                        p_c["sal27"] > b_out_sal + 7.5
-                        and profiles[b]["active_salary"] - b_out_sal + p_c["sal27"]
-                        > thresholds["cap"] / 1e6
-                    ):
-                        need_b = p_c["sal27"] - b_out_sal - 7.0
-                        fill_b = [
-                            p
-                            for p in profiles[b]["players"]
-                            if p["id"] not in {p_b["id"]} | {x["id"] for x in b_extra}
-                            and p["role"] in ("min_filler", "filler")
-                            and need_b <= p["sal27"] <= need_b + 5.0
-                        ]
-                        if fill_b:
-                            b_to_a_extra = [min(fill_b, key=lambda x: x["val"])]
-
-                    c_sal_room = p_c["sal27"] - sum(x["sal27"] for x in b_extra)
-                    target_a_sal = min(
-                        p_b["sal27"] + 2.0, max(4.0, c_sal_room - max(0.0, profiles[c]["tax_over"]))
-                    )
-                    a_to_c_opts = find_salary_matchers(
-                        profiles[a], target_a_sal, max_players=2, allow_core=False, prefer_expiring=True
-                    )[:2]
-
-                    for a_out in a_to_c_opts:
-                        c_in_sal = sum(x["sal27"] for x in b_extra) + sum(x["sal27"] for x in a_out)
-                        c_new_sal = profiles[c]["active_salary"] - p_c["sal27"] + c_in_sal
-                        c_to_a_extra = []
-                        tax_line = thresholds["tax"] / 1e6
-                        if tax_line < c_new_sal <= tax_line + 3.2:
-                            mins_c = [
-                                p
-                                for p in profiles[c]["players"]
-                                if p["id"] != p_c["id"]
-                                and p["role"] == "min_filler"
-                                and p["sal27"] >= (c_new_sal - tax_line)
-                            ]
-                            if mins_c:
-                                c_to_a_extra = [min(mins_c, key=lambda x: x["val"])]
-
-                        a_gap = (
-                            p_b["val"]
-                            + sum(x["val"] for x in b_to_a_extra)
-                            + sum(x["val"] for x in c_to_a_extra)
-                        ) - sum(x["val"] for x in a_out)
-                        b_gap = p_c["val"] - (
-                            p_b["val"]
-                            + sum(x["val"] for x in b_extra)
-                            + sum(x["val"] for x in b_to_a_extra)
-                        )
-
-                        a_picks_to_c = (
-                            select_picks_to_balance(profiles[a], profiles[c], a_gap, max_picks=6)
-                            if a_gap > 10.0
-                            else []
-                        )
-                        b_picks_to_c = (
-                            select_picks_to_balance(profiles[b], profiles[c], b_gap, max_picks=6)
-                            if b_gap > 12.0
-                            else []
-                        )
-
-                        legs = {
-                            a: {
-                                "out_players": a_out,
-                                "in_players": [p_b] + b_to_a_extra + c_to_a_extra,
-                                "out_picks": a_picks_to_c,
-                                "in_picks": [],
-                            },
-                            b: {
-                                "out_players": [p_b] + b_extra + b_to_a_extra,
-                                "in_players": [p_c],
-                                "out_picks": b_picks_to_c,
-                                "in_picks": [],
-                            },
-                            c: {
-                                "out_players": [p_c] + c_to_a_extra,
-                                "in_players": b_extra + a_out,
-                                "out_picks": [],
-                                "in_picks": a_picks_to_c + b_picks_to_c,
-                            },
-                        }
-                        deal = package_deal("3-team", legs)
-                        if deal:
-                            raw_deals.append(deal)
-
     # Run the app's own contract, routing and salary checks before any offer
     # can affect the market. Its separate DCF acceptance verdict is irrelevant.
     routed = []
@@ -1013,10 +867,11 @@ def generate_trades(profiles, thresholds, league, as_of):
     statuses = json.loads(check.stdout)
     valid = []
     for d in raw_deals:
-        status = statuses[d["id"]]
+        status, warnings = statuses[d["id"]]
         if status not in ("legal", "warning"):
             continue
         d["review"] = status
+        d["warnings"] = warnings
         if d["kind"] == "2-team":
             for t, l in d["sides"].items():
                 if len(l["out_players"]) != 1:
@@ -1066,6 +921,7 @@ def generate_trades(profiles, thresholds, league, as_of):
     credible = {(r["id"], t) for r in ranked for t in r["teams"] if willing(r, t)}
     selected, by_team = {}, defaultdict(list)
     shown = set()
+    featured = defaultdict(set)
     for d in ranked:
         blocked = False
         for t, s in d["sides"].items():
@@ -1085,7 +941,11 @@ def generate_trades(profiles, thresholds, league, as_of):
             continue
         shown.add(players)
         for t in d["teams"]:
-            if len(by_team[t]) < 12:
+            # Keep a team's page from filling up with variants of the same sale.
+            side = d["sides"][t]
+            anchor = max(side["out_players"] + side["out_picks"], key=lambda q: abs(q["val"]))["id"]
+            if len(by_team[t]) < 12 and anchor not in featured[t]:
+                featured[t].add(anchor)
                 by_team[t].append(d["id"])
                 selected[d["id"]] = d
     print(
@@ -1098,20 +958,10 @@ def main():
     t0 = time.time()
     inp = load_inputs()
     profiles = build_team_profiles(inp)
-    if len(profiles) != 30 or len({s["date"] for s in inp["v21_teams"].values()}) != 1:
+    if len(profiles) != 30 or len({s["date"] for s in inp["asset_snapshots"].values()}) != 1:
         raise ValueError("Require 30 synchronized asset snapshots")
     league = League(profiles, DATA_DIR, inp.pop("history"))
-    slots = json.loads((DATA_DIR / "pick_assets.json").read_text())
-    league.slots = {
-        r: {
-            (x["pick"] - 1) % 30 + 1: x["value"]
-            for x in slots
-            if x["round"] == r and x["asset_type"] == "slot_value"
-        }
-        for r in (1, 2)
-    }
-    order = sorted(p["net_rating"] for p in profiles.values())
-    league.rank_slope = sum((i - 14.5) * x for i, x in enumerate(order)) / sum(x * x for x in order)
+    league.calibration["retention"] = inp["retention"]
     deals, by_team = generate_trades(profiles, inp["thresholds"], league, inp["as_of"])
     compact_profiles = {}
     for t, p in profiles.items():
@@ -1148,7 +998,7 @@ def main():
         )
         compact_profiles[t] = row
     payload = dict(
-        model="title-10-v1",
+        model="title-dcf-v2",
         calibration=league.calibration,
         generated_at=datetime.now(timezone.utc).isoformat(),
         as_of=inp["as_of"],

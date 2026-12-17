@@ -37,6 +37,10 @@ type SuggestionSide = {
   out_picks: SuggestionPick[];
   val_net: number;
   gain: number;
+  controlled: number;
+  court: number;
+  residual: number;
+  title_delta: number;
   after: number[];
   alternative?: { headline: string; gain: number };
   sal_delta: number;
@@ -57,6 +61,7 @@ type SuggestionDeal = {
   headline: string;
   score: number;
   review: "legal" | "warning";
+  warnings: string[];
   sides: Record<string, SuggestionSide>;
 };
 
@@ -128,7 +133,7 @@ export function CoincidenceTradeFinder({
         return res.json();
       })
       .then((data: TradeSuggestionsPayload) => {
-        if (data.model !== "title-10-v1") throw new Error("Awaiting the ten-season Trade Finder refresh.");
+        if (data.model !== "title-dcf-v2") throw new Error("Awaiting the updated Trade Finder feed.");
         setPayload(data);
         setError("");
       })
@@ -210,7 +215,7 @@ export function CoincidenceTradeFinder({
             <span>Championship Window</span>
             <strong>
               {profile.record} ({profile.projected_wins.toFixed(0)}W)
-              {` · ${profile.before.reduce((a,b)=>a+b,0).toFixed(3)} expected titles in 10 years`}
+              {` · ${profile.before.reduce((a,b)=>a+b,0).toFixed(3)} expected titles over 5 seasons`}
             </strong>
           </div>
           <div>
@@ -237,8 +242,8 @@ export function CoincidenceTradeFinder({
         <summary style={{cursor:"pointer"}}>Trade market · {active.name} · {bids.length} potential buyers</summary>
         <p><select aria-label="Market player" value={profile?.market[target] ? target : options[0]?.[0]} onChange={e=>setTarget(e.target.value)}>
           {options.map(([id,p])=><option key={id} value={id}>{p.name}</option>)}
-        </select> · DCF {fmtSigned(active.dcf)} · Lowest return improving {selectedTeam} {active.ask == null ? "unobserved" : fmtSigned(active.ask)}</p>
-        <p>Highest net package value each buyer could send and still gain titles in the sampled offers. The seller may decline. Unlisted teams had no improving bid in this search.</p>
+        </select> · DCF {fmtSigned(active.dcf)} · Lowest sampled return {active.ask == null ? "unobserved" : fmtSigned(active.ask)}</p>
+        <p>Best net DCF return from each team among the two-team offers that improve both sides. Only offers sending this player alone or with picks are shown.</p>
         <div style={{display:"grid",gap:4,maxHeight:260,overflowY:"auto"}}>
           {bids.map(([team,v])=><div key={team} style={{display:"grid",gridTemplateColumns:"44px 1fr 100px",alignItems:"center"}}>
             <b>{team}</b><div style={{background:"linear-gradient(to right,transparent 49.8%,#8794a6 50%,transparent 50.2%)"}}>
@@ -249,7 +254,7 @@ export function CoincidenceTradeFinder({
         {profile && profile.pick_uses.length > 0 && <details>
           <summary style={{cursor:"pointer"}}>Best use of each pick in published deals</summary>
           <p>Gains compare the entire package with holding the roster and picks. These alternatives cannot be added together.</p>
-          {profile.pick_uses.map(k => <p key={k.name}><strong>{k.name}</strong> · {k.headline} · +{k.gain.toPrecision(3)} titles</p>)}
+          {profile.pick_uses.map(k => <p key={k.name}><strong>{k.name}</strong> · {k.headline} · {fmtSigned(k.gain)}</p>)}
         </details>}
       </details>}
       <div className="ctf-controls">
@@ -267,7 +272,7 @@ export function CoincidenceTradeFinder({
         <span className="ctf-meta">Preliminary cap screen · As of {payload.as_of} · {deals.length} deals</span>
       </div>
 
-      <small>Five roster seasons plus five estimated from remaining assets. Each team gains against holding. Verify restrictions and pick terms before relying on a deal.</small>
+      <small>Gain combines five seasons of title odds with remaining asset value in equivalent dollars. A team can give up title odds for more future value. The deadline is missing. Review restrictions in Trade Machine.</small>
       {deals.length === 0 ? (
         <div className="empty trade-recs-empty">No mutual gains match these filters for {selectedTeam}.</div>
       ) : (
@@ -280,13 +285,18 @@ export function CoincidenceTradeFinder({
                   <div>
                     <span className="ctf-rank">#{idx + 1}</span>
                     <span className={`ctf-badge ${deal.kind === "3-team" ? "three" : ""}`}>{deal.archetype.toUpperCase()}</span>
-                    {deal.review === "warning" && <span className="ctf-badge">Review terms</span>}
                     {deal.shakeup && <span className="ctf-badge shakeup">SHAKEUP</span>}
                     <h3>{deal.headline}</h3>
+                    {deal.review === "warning" && (
+                      <details>
+                        <summary style={{cursor:"pointer"}}>Review {deal.warnings.length} Trade Machine checks</summary>
+                        <ul>{deal.warnings.map(label => <li key={label}>{label}</li>)}</ul>
+                      </details>
+                    )}
                   </div>
                   <div className="ctf-card-actions">
-                    <span className="ctf-score" title="Geometric mean of gains in expected championships over ten seasons">
-                      Mutual gain <strong>+{deal.score.toPrecision(3)}</strong>
+                    <span className="ctf-score" title="Geometric mean of team gains relative to standing pat">
+                      Mutual gain <strong>{fmtSigned(deal.score)}</strong>
                     </span>
                     <button type="button" className="ctf-open-btn" onClick={() => openDeal(deal)}>
                       Open in Trade Machine
@@ -309,7 +319,7 @@ export function CoincidenceTradeFinder({
                             </span>
                           </div>
                           <div className="ctf-side-nums">
-                            <span className={side.val_net >= 0 ? "ctf-pos" : "ctf-neg"}>Value {fmtSigned(side.val_net)}</span>
+                            <span className={side.val_net >= 0 ? "ctf-pos" : "ctf-neg"}>DCF {fmtSigned(side.val_net)}</span>
                             <span className="ctf-sal">
                               Sal {fmtSigned(side.sal_delta)}
                               {side.ducks_tax && <em className="ctf-tax-pill">Ducks Tax</em>}
@@ -348,7 +358,9 @@ export function CoincidenceTradeFinder({
                         </ul>
 
                         <details>
-                          <summary style={{cursor:"pointer"}}>+{side.gain.toPrecision(3)} expected titles · 10 seasons</summary>
+                          <summary style={{cursor:"pointer"}}>Gain {fmtSigned(side.gain)} · {side.title_delta >= 0 ? "+" : "−"}{Math.abs(side.title_delta).toPrecision(3)} expected titles</summary>
+                          <p>Title odds {fmtSigned(side.court)} plus remaining value {fmtSigned(side.residual)}. The latter includes picks, contract adjustments and value beyond year five.</p>
+                          <p>DCF after adjusting for contract control {fmtSigned(side.controlled)}. Asset prices above show unadjusted v22 DCF.</p>
                           <table style={{width:"100%",fontVariantNumeric:"tabular-nums"}}>
                             <thead><tr><th>Season</th><th>Hold</th><th>Trade</th></tr></thead>
                             <tbody>{side.after.map((v,i)=><tr key={i}>
@@ -357,7 +369,7 @@ export function CoincidenceTradeFinder({
                               <td>{(v*100).toFixed(2)}%</td>
                             </tr>)}</tbody>
                           </table>
-                          {side.alternative && <p>Alternative · {side.alternative.headline} (+{side.alternative.gain.toPrecision(3)} titles)</p>}
+                          {side.alternative && <p>Alternative · {side.alternative.headline} ({fmtSigned(side.alternative.gain)})</p>}
                         </details>
                         <div className="ctf-reasons">
                           {side.reasons.map((r, i) => (

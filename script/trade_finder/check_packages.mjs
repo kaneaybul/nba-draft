@@ -39,6 +39,7 @@ for (const d of deals) {
   }
   const result = valid && api.buildTradeMachineResult({capTracker},2027,players,sides,contractMap,
     {tradeDate:as_of,tradeDeadlineDate:"",regularSeasonEndDate:""});
-  status[d.id] = result?.status ?? "illegal";
+  const warnings = result ? result.checks.filter(c => c.status === "warn").map(c => c.label) : [];
+  status[d.id] = [result?.status ?? "illegal", [...new Set(warnings)]];
 }
 process.stdout.write(JSON.stringify(status));
