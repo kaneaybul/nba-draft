@@ -1,7 +1,72 @@
 {
-  "checked_at": "2026-12-16T12:37:18.562915+00:00",
+  "checked_at": "2026-12-17T15:06:45.783113+00:00",
   "status": "needs_review",
   "pending": [
+    {
+      "stage": "pending_trade_review",
+      "date": "2026-12-17",
+      "team": "LAC",
+      "text": "Current ESPN roster capture moves Aaron Gordon from DEN to LAC on 2026-12-17.",
+      "applied_player_transfers": [
+        {
+          "player": "Aaron Gordon",
+          "nba_id": 203932,
+          "to_team": "LAC"
+        }
+      ]
+    },
+    {
+      "stage": "pending_trade_review",
+      "date": "2026-12-17",
+      "team": "DEN",
+      "text": "Current ESPN roster capture moves Kris Dunn from LAC to DEN on 2026-12-17.",
+      "applied_player_transfers": [
+        {
+          "player": "Kris Dunn",
+          "nba_id": 1627739,
+          "to_team": "DEN"
+        }
+      ]
+    },
+    {
+      "stage": "pending_trade_review",
+      "date": "2026-12-17",
+      "team": "DEN",
+      "text": "Current ESPN roster capture moves Derrick Jones Jr. from LAC to DEN on 2026-12-17.",
+      "applied_player_transfers": [
+        {
+          "player": "Derrick Jones Jr.",
+          "nba_id": 1627884,
+          "to_team": "DEN"
+        }
+      ]
+    },
+    {
+      "stage": "pending_trade_review",
+      "date": "2026-12-17",
+      "team": "DEN",
+      "text": "Current ESPN roster capture moves Rui Hachimura from LAC to DEN on 2026-12-17.",
+      "applied_player_transfers": [
+        {
+          "player": "Rui Hachimura",
+          "nba_id": 1629060,
+          "to_team": "DEN"
+        }
+      ]
+    },
+    {
+      "stage": "pending_trade_review",
+      "date": "2026-12-17",
+      "team": "LAC",
+      "text": "Current ESPN roster capture moves Zeke Nnaji from DEN to LAC on 2026-12-17.",
+      "applied_player_transfers": [
+        {
+          "player": "Zeke Nnaji",
+          "nba_id": 1630192,
+          "to_team": "LAC"
+        }
+      ]
+    },
     {
       "stage": "pending_pick_review",
       "date": "2026-12-03",
@@ -36,6 +101,36 @@
       "stage": "pending_pick_review",
       "date": "2026-12-11",
       "text": "Current ESPN roster capture moves Trey Murphy III from NOP to BKN on 2026-12-11.",
+      "reason": "Complete new trade package not independently verified; register text may omit picks"
+    },
+    {
+      "stage": "pending_pick_review",
+      "date": "2026-12-17",
+      "text": "Current ESPN roster capture moves Aaron Gordon from DEN to LAC on 2026-12-17.",
+      "reason": "Complete new trade package not independently verified; register text may omit picks"
+    },
+    {
+      "stage": "pending_pick_review",
+      "date": "2026-12-17",
+      "text": "Current ESPN roster capture moves Kris Dunn from LAC to DEN on 2026-12-17.",
+      "reason": "Complete new trade package not independently verified; register text may omit picks"
+    },
+    {
+      "stage": "pending_pick_review",
+      "date": "2026-12-17",
+      "text": "Current ESPN roster capture moves Derrick Jones Jr. from LAC to DEN on 2026-12-17.",
+      "reason": "Complete new trade package not independently verified; register text may omit picks"
+    },
+    {
+      "stage": "pending_pick_review",
+      "date": "2026-12-17",
+      "text": "Current ESPN roster capture moves Rui Hachimura from LAC to DEN on 2026-12-17.",
+      "reason": "Complete new trade package not independently verified; register text may omit picks"
+    },
+    {
+      "stage": "pending_pick_review",
+      "date": "2026-12-17",
+      "text": "Current ESPN roster capture moves Zeke Nnaji from DEN to LAC on 2026-12-17.",
       "reason": "Complete new trade package not independently verified; register text may omit picks"
     }
   ]
