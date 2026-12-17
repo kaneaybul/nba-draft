@@ -17,6 +17,7 @@ type SuggestionPlayer = {
 };
 
 type SuggestionPick = {
+  asset_id: string;
   id: string;
   name: string;
   from?: string;
@@ -35,10 +36,9 @@ type SuggestionSide = {
   in_picks: SuggestionPick[];
   out_picks: SuggestionPick[];
   val_net: number;
-  slot_adj_net?: number;
-  utility: number;
-  window_eq_delta?: number;
-  peak_year?: number;
+  gain: number;
+  after: number[];
+  alternative?: { headline: string; gain: number };
   sal_delta: number;
   new_salary: number;
   ducks_tax: boolean;
@@ -55,8 +55,8 @@ type SuggestionDeal = {
   shakeup: boolean;
   teams: string[];
   headline: string;
-  min_utility: number;
-  avg_utility: number;
+  score: number;
+  review: "legal" | "warning";
   sides: Record<string, SuggestionSide>;
 };
 
@@ -72,16 +72,16 @@ type TeamProfile = {
   tax_over: number;
   apron1_room: number;
   hard_cap: number | null;
-  s_slot?: number;
   first_count: number;
-  window_eq?: number;
-  peak_year?: number;
-  window_nets?: number[];
+  before: number[];
+  pick_uses: {name: string; headline: string; gain: number}[];
+  market: Record<string, { name: string; dcf: number; ask: number | null; bids: Record<string, number> }>;
   top_needs: string[];
-  surplus_players: string[];
+
 };
 
 type TradeSuggestionsPayload = {
+  model: string;
   generated_at: string;
   as_of: string;
   season: number;
@@ -116,6 +116,8 @@ export function CoincidenceTradeFinder({
   const [payload, setPayload] = useState<TradeSuggestionsPayload | null>(null);
   const [error, setError] = useState("");
   const [archFilter, setArchFilter] = useState<"All" | Archetype>("All");
+  const [target, setTarget] = useState("");
+  const [openError, setOpenError] = useState("");
   const [includeShakeups, setIncludeShakeups] = useState(true);
 
   useEffect(() => {
@@ -126,6 +128,7 @@ export function CoincidenceTradeFinder({
         return res.json();
       })
       .then((data: TradeSuggestionsPayload) => {
+        if (data.model !== "title-10-v1") throw new Error("Awaiting the ten-season Trade Finder refresh.");
         setPayload(data);
         setError("");
       })
@@ -165,18 +168,12 @@ export function CoincidenceTradeFinder({
           const match =
             (p.nba_id != null ? playerById.get(p.nba_id) : undefined) ??
             playerByName.get(`${team}:${normName(p.name)}`);
-          if (match) {
+          if (match && match.team === team) {
             assets.push({ kind: "player", id: `player-${match.nba_id ?? match.player_name}`, player: match, toTeam: dest });
           }
         }
         for (const k of destSide.in_picks.filter((x) => x.from === team)) {
-          const match = picks.find(
-            (pk) =>
-              pk.team === team &&
-              pk.draft_year === k.year &&
-              pk.round === k.round &&
-              (pk.origin_team === k.origin || pk.label?.includes(k.origin))
-          );
+          const match = picks.find(pk => pk.team === team && pk.asset_id === k.asset_id);
           if (match) {
             assets.push({ kind: "pick", id: `pick-${match.asset_id ?? k.id}`, pick: match, toTeam: dest });
           }
@@ -188,22 +185,32 @@ export function CoincidenceTradeFinder({
     const left = buildSide(orderedTeams[0]);
     const right = buildSide(orderedTeams[1]);
     const third = orderedTeams[2] ? buildSide(orderedTeams[2]) : null;
+    const built = [left, right, ...(third ? [third] : [])];
+    if (built.some(({team, assets}) => assets.length !== deal.sides[team].out_players.length + deal.sides[team].out_picks.length)) {
+      setOpenError("A roster or pick has changed. Refresh before loading this deal.");
+      return;
+    }
+    setOpenError("");
     onOpenInSandbox(left, right, third);
   };
 
   if (error) return <p role="alert" className="ctf-message">{error}</p>;
   if (!payload) return <p role="status" className="ctf-message">Loading coincidence-of-wants trade engine…</p>;
 
+  const options = Object.entries(profile?.market ?? {}).sort((a,b) => b[1].dcf-a[1].dcf);
+  const active = profile?.market[target] ?? options[0]?.[1];
+  const bids = Object.entries(active?.bids ?? {}).sort((a,b) => b[1]-a[1]);
+  const extent = Math.max(1,...bids.map(([,v]) => Math.abs(v)));
   return (
     <div className="ctf-root">
+      {openError && <p role="alert">{openError}</p>}
       {profile && (
         <section className="ctf-profile">
           <div>
             <span>Championship Window</span>
             <strong>
               {profile.record} ({profile.projected_wins.toFixed(0)}W)
-              {profile.peak_year != null ? ` · Peak ${profile.peak_year}` : ""}
-              {profile.window_eq != null ? ` (${profile.window_eq.toFixed(0)}% 6y eq.)` : ""}
+              {` · ${profile.before.reduce((a,b)=>a+b,0).toFixed(3)} expected titles in 10 years`}
             </strong>
           </div>
           <div>
@@ -218,15 +225,33 @@ export function CoincidenceTradeFinder({
             <strong>{profile.top_needs.length ? profile.top_needs.join(" · ") : "Balanced"}</strong>
           </div>
           <div>
-            <span>Draft Chest &amp; Depth</span>
+            <span>Draft assets</span>
             <strong>
-              {profile.first_count} future 1sts
-              {profile.s_slot != null ? ` · Bench slot ~$${profile.s_slot.toFixed(0)}M` : ""}
+              {profile.first_count} verified whole firsts
             </strong>
           </div>
         </section>
       )}
 
+      {active && <details className="ctf-card">
+        <summary style={{cursor:"pointer"}}>Trade market · {active.name} · {bids.length} potential buyers</summary>
+        <p><select aria-label="Market player" value={profile?.market[target] ? target : options[0]?.[0]} onChange={e=>setTarget(e.target.value)}>
+          {options.map(([id,p])=><option key={id} value={id}>{p.name}</option>)}
+        </select> · DCF {fmtSigned(active.dcf)} · Lowest return improving {selectedTeam} {active.ask == null ? "unobserved" : fmtSigned(active.ask)}</p>
+        <p>Highest net package value each buyer could send and still gain titles in the sampled offers. The seller may decline. Unlisted teams had no improving bid in this search.</p>
+        <div style={{display:"grid",gap:4,maxHeight:260,overflowY:"auto"}}>
+          {bids.map(([team,v])=><div key={team} style={{display:"grid",gridTemplateColumns:"44px 1fr 100px",alignItems:"center"}}>
+            <b>{team}</b><div style={{background:"linear-gradient(to right,transparent 49.8%,#8794a6 50%,transparent 50.2%)"}}>
+              <div style={{height:9,background:v>=0?"#149984":"#d68141",width:Math.abs(v)/extent*50+"%",marginLeft:(50+Math.min(0,v)/extent*50)+"%"}} />
+            </div><span style={{textAlign:"right"}}>{fmtSigned(v)}</span>
+          </div>)}
+        </div>
+        {profile && profile.pick_uses.length > 0 && <details>
+          <summary style={{cursor:"pointer"}}>Best use of each pick in published deals</summary>
+          <p>Gains compare the entire package with holding the roster and picks. These alternatives cannot be added together.</p>
+          {profile.pick_uses.map(k => <p key={k.name}><strong>{k.name}</strong> · {k.headline} · +{k.gain.toPrecision(3)} titles</p>)}
+        </details>}
+      </details>}
       <div className="ctf-controls">
         <div className="ctf-pills" role="group" aria-label="Trade archetype filter">
           {ARCHETYPE_FILTERS.map((a) => (
@@ -239,11 +264,12 @@ export function CoincidenceTradeFinder({
           <input type="checkbox" checked={includeShakeups} onChange={(e) => setIncludeShakeups(e.target.checked)} />
           <span>Include core shakeups</span>
         </label>
-        <span className="ctf-meta">CBA-legal · As of {payload.as_of} · {deals.length} deals</span>
+        <span className="ctf-meta">Preliminary cap screen · As of {payload.as_of} · {deals.length} deals</span>
       </div>
 
+      <small>Five roster seasons plus five estimated from remaining assets. Each team gains against holding. Verify restrictions and pick terms before relying on a deal.</small>
       {deals.length === 0 ? (
-        <div className="empty trade-recs-empty">No CBA-legal coincidence-of-wants trades match these filters for {selectedTeam}.</div>
+        <div className="empty trade-recs-empty">No mutual gains match these filters for {selectedTeam}.</div>
       ) : (
         <div className="ctf-list">
           {deals.map((deal, idx) => {
@@ -254,12 +280,13 @@ export function CoincidenceTradeFinder({
                   <div>
                     <span className="ctf-rank">#{idx + 1}</span>
                     <span className={`ctf-badge ${deal.kind === "3-team" ? "three" : ""}`}>{deal.archetype.toUpperCase()}</span>
+                    {deal.review === "warning" && <span className="ctf-badge">Review terms</span>}
                     {deal.shakeup && <span className="ctf-badge shakeup">SHAKEUP</span>}
                     <h3>{deal.headline}</h3>
                   </div>
                   <div className="ctf-card-actions">
-                    <span className="ctf-score" title="Weakest-link GM utility score (every team must gain)">
-                      Mutual fit <strong>+{deal.min_utility.toFixed(0)}</strong>
+                    <span className="ctf-score" title="Geometric mean of gains in expected championships over ten seasons">
+                      Mutual gain <strong>+{deal.score.toPrecision(3)}</strong>
                     </span>
                     <button type="button" className="ctf-open-btn" onClick={() => openDeal(deal)}>
                       Open in Trade Machine
@@ -320,6 +347,18 @@ export function CoincidenceTradeFinder({
                           )}
                         </ul>
 
+                        <details>
+                          <summary style={{cursor:"pointer"}}>+{side.gain.toPrecision(3)} expected titles · 10 seasons</summary>
+                          <table style={{width:"100%",fontVariantNumeric:"tabular-nums"}}>
+                            <thead><tr><th>Season</th><th>Hold</th><th>Trade</th></tr></thead>
+                            <tbody>{side.after.map((v,i)=><tr key={i}>
+                              <td>{payload.season+i}</td>
+                              <td>{(payload.team_profiles[t].before[i]*100).toFixed(2)}%</td>
+                              <td>{(v*100).toFixed(2)}%</td>
+                            </tr>)}</tbody>
+                          </table>
+                          {side.alternative && <p>Alternative · {side.alternative.headline} (+{side.alternative.gain.toPrecision(3)} titles)</p>}
+                        </details>
                         <div className="ctf-reasons">
                           {side.reasons.map((r, i) => (
                             <span key={i}>{r}</span>
