@@ -630,6 +630,7 @@ export type CapTrackerContractCell = {
 
 export type CapTrackerContractRow = {
   contract_pending?: boolean;
+  trade_signing_evidence?: { kind: "new_team_free_agent"; known_signed_by: string; previous_team: string; source_url: string };
   id: string;
   nba_id?: number | null;
   player_name: string;

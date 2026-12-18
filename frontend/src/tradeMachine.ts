@@ -56,6 +56,8 @@ export type TradeMachineAsset = {
   salary?: number | null;
   outgoingSalary?: number | null;
   currentSeasonGuaranteedSalary?: number | null;
+  currentSeasonGuaranteeUnverified?: boolean;
+  nextSeasonGuaranteeUnverified?: boolean;
   nextSeasonSalary?: number | null;
   nextSeasonGuaranteedSalary?: number | null;
   contractSeasonsRemaining?: number | null;
@@ -78,6 +80,7 @@ export type TradeMachineAsset = {
   signingTradeRestrictionType?: SigningTradeRestrictionType | null;
   signingTradeRestrictionSignedDate?: string | null;
   signingTradeRestrictionUntil?: string | null;
+  signingTradeClearsBy?: string | null;
   signingTradeRestrictionReason?: string | null;
   signedAndTraded?: boolean;
   signAndTradeContractYears?: number | null;
@@ -538,12 +541,12 @@ function minimumSalaryExceptionEligibleForIncoming(asset: TradeMachineAsset): bo
 export function salaryProtectionAdjustedOutgoingSalary(asset: TradeMachineAsset, season?: CapTrackerSeason, timing: TradeMachineTimingInput = {}): number {
   const salary = tradeSalaryForAsset(asset, season);
   if (asset.isTwoWay) return 0;
-  const currentProtected = protectedSalaryForAmount(salary, asset.currentSeasonGuaranteedSalary);
+  const currentProtected = protectedSalaryForAmount(salary, asset.currentSeasonGuaranteeUnverified ? 0 : asset.currentSeasonGuaranteedSalary);
   if (timing.isJan8ToRegularSeasonEndWindow) return salary;
   if (timing.isPostRegularSeasonToJune30Window) {
     const nextSalary = finiteNumber(asset.nextSeasonSalary);
     if (nextSalary === null) return currentProtected;
-    return Math.min(currentProtected, protectedSalaryForAmount(nextSalary, asset.nextSeasonGuaranteedSalary));
+    return Math.min(currentProtected, protectedSalaryForAmount(nextSalary, asset.nextSeasonGuaranteeUnverified ? 0 : asset.nextSeasonGuaranteedSalary));
   }
   return currentProtected;
 }
@@ -2071,7 +2074,7 @@ function signingMoratoriumCheck(
 ): TradeMachineRuleCheck {
   const restricted = outgoingPlayers.filter((asset) =>
     !asset.signedAndTraded &&
-    (asset.signingTradeRestrictionType || asset.signingTradeRestrictionSignedDate || asset.signingTradeRestrictionUntil)
+    (asset.signingTradeRestrictionType || asset.signingTradeRestrictionSignedDate || asset.signingTradeRestrictionUntil || asset.signingTradeClearsBy)
   );
   if (restricted.length === 0) {
     return {
@@ -2097,7 +2100,10 @@ function signingMoratoriumCheck(
   for (const asset of restricted) {
     const until = signingMoratoriumUntil(asset, season);
     if (!until) {
-      unknown.push(asset);
+      const clearsBy = parseDate(asset.signingTradeClearsBy);
+      // An agreement observed by a date is not proof of the exact signing date.
+      // Use only its conservative expiry to clear; never fail on that bound.
+      if (!clearsBy || date < clearsBy) unknown.push(asset);
       continue;
     }
     if (date < until) blocked.push({ asset, until });
@@ -2117,7 +2123,7 @@ function signingMoratoriumCheck(
       code: `${team}:signing-moratorium`,
       label: `${team} signing trade moratorium`,
       status: "warn",
-      detail: `${unknown.map(signingMoratoriumLabel).join(", ")} has incomplete signing-moratorium dates; verify before treating the trade as CBA-clean.`
+      detail: `${unknown.map(signingMoratoriumLabel).join(", ")} has an unconfirmed signing restriction; verify the exact terms or wait until the evidence-backed clearance date.`
     };
   }
 
@@ -2321,22 +2327,21 @@ function bycDisclosureCheck(team: string, outgoingPlayers: TradeMachineAsset[], 
 }
 
 function salaryProtectionDisclosureCheck(team: string, outgoingPlayers: TradeMachineAsset[], season: CapTrackerSeason, timing: TradeMachineTimingInput): TradeMachineRuleCheck {
-  const reduced = outgoingPlayers.filter((asset) => salaryProtectionAdjustedOutgoingSalary(asset, season, timing) + 1 < tradeSalaryForAsset(asset, season));
-  if (reduced.length === 0) {
-    return {
-      code: `${team}:salary-protection`,
-      label: `${team} protected compensation`,
-      status: "pass",
-      detail: `${team} has no modeled outgoing player whose matching salary is reduced by unprotected base compensation.`
-    };
-  }
+  const unknown = outgoingPlayers.filter((asset) => !asset.isTwoWay && (
+    (!timing.isJan8ToRegularSeasonEndWindow && asset.currentSeasonGuaranteeUnverified) ||
+    (timing.isPostRegularSeasonToJune30Window && asset.nextSeasonGuaranteeUnverified)
+  ));
+  const reduced = outgoingPlayers.filter((asset) => !unknown.includes(asset) &&
+    salaryProtectionAdjustedOutgoingSalary(asset, season, timing) + 1 < tradeSalaryForAsset(asset, season));
+  const detail = [
+    ...unknown.map(asset => `${asset.label}: guarantee unverified; matching uses a conservative $0 guarantee, not a verified zero.`),
+    ...reduced.map(asset => `${asset.label}: ${moneyLabel(salaryProtectionAdjustedOutgoingSalary(asset, season, timing))} used for matching against ${moneyLabel(tradeSalaryForAsset(asset, season))} contract salary.`)
+  ].join(" ");
   return {
     code: `${team}:salary-protection`,
     label: `${team} protected compensation`,
-    status: "warn",
-    detail: reduced
-      .map((asset) => `${asset.label} counts as ${moneyLabel(salaryProtectionAdjustedOutgoingSalary(asset, season, timing))} for matching against ${moneyLabel(tradeSalaryForAsset(asset, season))} contract salary.`)
-      .join(" ")
+    status: unknown.length ? "warn" : "pass",
+    detail: detail || `${team} has no modeled outgoing player with reduced matching salary from unprotected compensation.`
   };
 }
 

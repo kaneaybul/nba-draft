@@ -114,6 +114,14 @@ def dominates(a, c):
     return all(x >= y - EPS for x, y in zip(a, c)) and any(x > y + EPS for x, y in zip(a, c))
 
 
+def title_screen(sides):
+    five = min(s["expected_titles_delta_5"] for s in sides.values())
+    eight = min(s["expected_titles_delta_8"] for s in sides.values())
+    lower = min(s["paired_title_delta_5_p10_p90"][0] for s in sides.values())
+    return dict(both_five_year=five > EPS, both_eight_year=eight > EPS,
+                paired_lower_bound_positive=lower > EPS)
+
+
 def economic_frontier(options):
     """Compare offers that can be accepted but cannot all be executed together."""
     kept = []
@@ -197,6 +205,7 @@ def run_search(v, matrix, *, focus=None, depth=8, budget=120, verifier=check_app
         if legal not in ("legal", "warning"):
             continue
         d.update(review=legal, warnings=warnings)
+        d["title_screen"] = title_screen(d["sides"])
         d["unconditional_vs_hold"] = all(s["decision"] == "improves_vs_hold" for s in d["sides"].values())
         viable.append(d)
     candidates = economic_frontier(viable)
@@ -206,7 +215,23 @@ def run_search(v, matrix, *, focus=None, depth=8, budget=120, verifier=check_app
     confirmed = [d for d in candidates if d["review"] == "legal" and d["unconditional_vs_hold"]]
     for d in candidates:
         d["non_overlapping_outside_options"] = alternatives(d, confirmed)
-    return dict(preliminary_packages=len(rough), sampled_packages=len(shortlisted),
+    # Rank once per distinct player swap, not once per optional draft sweetener.
+    # Choose the variant with the smallest maximum economic concession; this
+    # is a transparent diagnostic, not a conversion of assets into title odds.
+    review = {}
+    for d in candidates:
+        screen = d["title_screen"]
+        if d["review"] != "legal" or not (screen["both_five_year"] and screen["both_eight_year"]):
+            continue
+        k = tuple(d["sides"][t]["outgoing"]["id"] for t in d["teams"])
+        loss = max(-s["remaining_asset_delta_m"] for s in d["sides"].values())
+        if k not in review or loss < review[k][0]:
+            review[k] = (loss,d)
+    shortlist = sorted((d for _,d in review.values()), key=lambda d: (
+        not d["title_screen"]["paired_lower_bound_positive"],
+        -min(s["expected_titles_delta_5"] for s in d["sides"].values()),d["id"]))
+    return dict(review_ready_title_cases=[d["id"] for d in shortlist],
+                preliminary_packages=len(rough), sampled_packages=len(shortlisted),
                 app_checked_variations=len(checks), app_passed_or_warned=len(viable),
                 confirmed_mutual=len(confirmed), frontier=candidates)
 
@@ -232,7 +257,7 @@ def main():
     matrix = v.asset_matrix()
     if args.focus and args.focus not in v.teams:
         p.error("Unknown focus team")
-    r = dict(as_of=v.inputs["as_of"], seed=v.seed, draws=v.draws, position_share_floor=args.min_share,
+    r = dict(as_of=v.inputs["as_of"], focus=args.focus, seed=v.seed, draws=v.draws, position_share_floor=args.min_share,
              sampled_title_odds={t: x.tolist() for t,x in v.base_odds.items()},
              matrix=matrix, picks=pick_book(v),
              notes=["Seasons six to eight are unaudited tail scenarios, not a production forecast.",

@@ -1,6 +1,8 @@
 import { AssetHistoryWorkspace } from "./AssetHistory";
 import { CoincidenceTradeFinder } from "./CoincidenceTradeFinder";
+import { TradeFinderReviewV3 } from "./TradeFinderReviewV3";
 import { playerFourYearAssetValue, playerRollingFourYearProduction, playerValueExposures } from "./assetValue";
+import { reviewedNewTeamSigningClearance, sharedAgreementSigningClearance } from "./tradeSigningEvidence";
 import { ProjectionHistory } from "./PreseasonArchive";
 import { Component, type CSSProperties, type ChangeEvent, type ErrorInfo, lazy, type MouseEvent, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { latestManifestSeason, loadAppData, loadDataForView, loadNewerAppData, loadPlayerCareerHistory, manifestSeasons } from "./data";
@@ -59,6 +61,10 @@ import { clamp, cls, formatMoney, formatNumber, formatSignedMoney } from "./util
 
 const CapTrackerWorkspace = lazy(() => import("./CapTracker").then((module) => ({ default: module.CapTrackerWorkspace })));
 const OffseasonSimulatorWorkspace = lazy(() => import("./OffseasonSimulator").then((module) => ({ default: module.OffseasonSimulatorWorkspace })));
+
+function tradeV3PreviewRequested() {
+  return typeof window !== "undefined" && new URLSearchParams(window.location.search).get("tradeReview") === "v3";
+}
 
 type View = "assetHistory" | "impact" | "teams" | "startingLineups" | "tradeRecs" | "trade" | "offseason" | "capTracker" | "draft" | "draftElo" | "lineups" | "tracker" | "injuries";
 type SkillKey = "FTD" | "OREB" | "PASS" | "RIM" | "SHOOT" | "DPM" | "DREB" | "RIMPRO" | "SWITCH";
@@ -647,7 +653,7 @@ function App() {
   const [data, setData] = useState<AppData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [viewError, setViewError] = useState<string | null>(null);
-  const [view, setView] = useState<View>("impact");
+  const [view, setView] = useState<View>(() => tradeV3PreviewRequested() ? "tradeRecs" : "impact");
   const [season, setSeason] = useState<number | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [loadingViewData, setLoadingViewData] = useState(false);
@@ -2329,7 +2335,7 @@ function TradeRecommendationsWorkspace({ data, season, onOpenSandbox }: { data: 
   }, [data.teams, players, season]);
   const teamMeta = useMemo(() => new Map(teamOptions.map((team) => [team.team, team])), [teamOptions]);
   const defaultTeam = teamOptions[0]?.team ?? players[0]?.team ?? "";
-  const [selectedTeam, setSelectedTeam] = useSessionState("tradeRecs:team", defaultTeam);
+  const [selectedTeam, setSelectedTeam] = useSessionState("tradeRecs:team", tradeV3PreviewRequested() && teamMeta.has("UTA") ? "UTA" : defaultTeam);
   const selectedMeta = tradeSuggestionTeamMeta(teamOptions, selectedTeam);
 
   const openCoincidenceDeal = (left: TradeSideState, right: TradeSideState, third: TradeSideState | null) => {
@@ -2359,12 +2365,14 @@ function TradeRecommendationsWorkspace({ data, season, onOpenSandbox }: { data: 
         </label>
       </section>
 
-      <CoincidenceTradeFinder
+      {tradeV3PreviewRequested() ?
+        <TradeFinderReviewV3 selectedTeam={selectedTeam} /> :
+        <CoincidenceTradeFinder
         selectedTeam={selectedTeam}
         players={players}
         picks={data.picks}
         onOpenInSandbox={openCoincidenceDeal}
-      />
+      />}
     </main>
   );
 }
@@ -7401,6 +7409,7 @@ function tradeContractRulesFromNotes(
   | "signingTradeRestrictionType"
   | "signingTradeRestrictionSignedDate"
   | "signingTradeRestrictionUntil"
+  | "signingTradeClearsBy"
   | "signingTradeRestrictionReason"
   | "currentSeasonGuaranteedSalary"
   | "nextSeasonSalary"
@@ -7493,7 +7502,7 @@ function signingTradeRestrictionFacts(
   season: number
 ): Pick<
   TradeMachineAsset,
-  "signingTradeRestrictionType" | "signingTradeRestrictionSignedDate" | "signingTradeRestrictionUntil" | "signingTradeRestrictionReason"
+  "signingTradeRestrictionType" | "signingTradeRestrictionSignedDate" | "signingTradeRestrictionUntil" | "signingTradeClearsBy" | "signingTradeRestrictionReason"
 > | null {
   const current = row?.cells.find((cell) => cell.year === season);
   if (row?.row_type === "draft_pick" && current?.kind === "draft_pick") {
@@ -7502,6 +7511,9 @@ function signingTradeRestrictionFacts(
       signingTradeRestrictionReason: "30-day draft rookie signing restriction"
     };
   }
+  const bound = reviewedNewTeamSigningClearance(row?.trade_signing_evidence,row?.team) ??
+    sharedAgreementSigningClearance(notes, row?.contract_type);
+  if (bound) return bound;
   const clause = findContractNoteClause(notes, /\bsigned\b|\bconverted\b|\bdraft rookie\b|\btwo[-\s]?way\b/i);
   if (!clause) return null;
   const type = signingTradeRestrictionTypeFromClause(clause);
@@ -7635,11 +7647,13 @@ function isoDate(date: Date): string {
 function tradeContractSalaryProtection(
   row: CapTrackerContractRow | undefined,
   season: number
-): Pick<TradeMachineAsset, "currentSeasonGuaranteedSalary" | "nextSeasonSalary" | "nextSeasonGuaranteedSalary" | "contractSeasonsRemaining" | "isTwoWay" | "isMinimumSalary"> {
+): Pick<TradeMachineAsset, "currentSeasonGuaranteedSalary" | "currentSeasonGuaranteeUnverified" | "nextSeasonGuaranteeUnverified" | "nextSeasonSalary" | "nextSeasonGuaranteedSalary" | "contractSeasonsRemaining" | "isTwoWay" | "isMinimumSalary"> {
   const current = row?.cells.find((cell) => cell.year === season);
   const next = row?.cells.find((cell) => cell.year === season + 1);
   return {
     currentSeasonGuaranteedSalary: protectedCellAmount(current),
+    currentSeasonGuaranteeUnverified: Boolean(current && isTradeBonusBaseCellKind(current.kind) && protectedCellAmount(current) === null),
+    nextSeasonGuaranteeUnverified: Boolean(next && isTradeBonusBaseCellKind(next.kind) && protectedCellAmount(next) === null),
     nextSeasonSalary: salaryCellAmount(next),
     nextSeasonGuaranteedSalary: protectedCellAmount(next),
     contractSeasonsRemaining: remainingContractSeasons(row, season),
@@ -7656,8 +7670,8 @@ function remainingContractSeasons(row: CapTrackerContractRow | undefined, season
 
 function protectedCellAmount(cell: CapTrackerContractRow["cells"][number] | undefined): number | null {
   if (!cell || !isTradeBonusBaseCellKind(cell.kind)) return null;
-  const guaranteed = Number(cell.guaranteed_amount);
-  if (Number.isFinite(guaranteed)) return Math.max(0, guaranteed);
+  const guaranteed = cell.guaranteed_amount;
+  if (typeof guaranteed === "number" && Number.isFinite(guaranteed)) return Math.max(0, guaranteed);
   return null;
 }
 

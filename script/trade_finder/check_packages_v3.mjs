@@ -22,6 +22,7 @@ const byId = new Map(players.map(p=>[p.nba_id,p]));
 const picks = new Map(read("pick_assets").map(k=>[k.asset_id,k]));
 const contractMap = api.buildTradeContractMap(capTracker.contracts);
 const status = {};
+const details = {};
 for (const d of deals) {
   const sides = d.teams.map(team => ({team,assets:[]}));
   let valid = true;
@@ -41,5 +42,6 @@ for (const d of deals) {
     {tradeDate:as_of,tradeDeadlineDate:trade_deadline,regularSeasonEndDate:regular_season_end});
   const warnings = result ? result.checks.filter(c => c.status === "warn").map(c => c.label) : [];
   status[d.id] = [result?.status ?? "illegal", [...new Set(warnings)]];
+  details[d.id] = result ? result.checks.filter(c => c.status !== "pass").map(({code,status,detail}) => ({code,status,detail})) : [];
 }
-process.stdout.write(JSON.stringify(status));
+process.stdout.write(JSON.stringify(process.env.TRADE_ELIGIBILITY_DETAILS ? {status,details} : status));

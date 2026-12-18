@@ -439,7 +439,7 @@ function unprotectedBaseCompensationReducesOutgoingMatchingSalary(): string {
   });
   expect(!result.legal, "unprotected base compensation should reduce outgoing matching enough to block this trade");
   expect(result.teams[0].salaryMatch.outgoingSalaryForMatching === 2_000_000, "outgoing matching salary should use protected current-season amount");
-  expect(result.teams[0].checks.some((check) => check.code === "PROT:salary-protection" && check.status === "warn"), "salary protection disclosure should warn");
+  expect(result.teams[0].checks.some((check) => check.code === "PROT:salary-protection" && check.status === "pass" && check.detail.includes("used for matching")), "known salary protection should be disclosed without implying missing data");
   return "unprotected base compensation reduces outgoing matching salary";
 }
 
